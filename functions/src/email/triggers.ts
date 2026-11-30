@@ -25,6 +25,7 @@ import {
 import { productThumb } from '../shared/productImage';
 import { trackJob } from '../jobHealth';
 import { displayCategory } from '../shared/categories';
+import { resetInProgress } from '../resetLock';
 
 // Transactional emails (Brevo). Every sender: claim → send → finish, so nothing is ever
 // sent twice. Handlers catch everything — email problems never crash or retry a trigger.
@@ -85,6 +86,7 @@ async function claimAndSend(
 export const emailBookingConfirmation = onDocumentCreated(
   { document: 'reservations/{reservationId}', region: REGION, secrets: [BREVO_API_KEY] },
   async event => {
+    if (await resetInProgress()) return; // pre-launch reset: nothing goes out (resetLock.ts)
     try {
       const snap = event.data;
       if (!snap || !event.params.reservationId.endsWith('_1')) return;
@@ -108,6 +110,7 @@ export const emailBookingConfirmation = onDocumentCreated(
 export const emailReservationUpdates = onDocumentUpdated(
   { document: 'reservations/{reservationId}', region: REGION, secrets: [BREVO_API_KEY] },
   async event => {
+    if (await resetInProgress()) return; // pre-launch reset: nothing goes out (resetLock.ts)
     try {
       const before = event.data?.before.data();
       const afterSnap = event.data?.after;
@@ -197,6 +200,7 @@ export const emailReservationUpdates = onDocumentUpdated(
 export const emailBtobDecision = onDocumentUpdated(
   { document: 'users/{uid}', region: REGION, secrets: [BREVO_API_KEY] },
   async event => {
+    if (await resetInProgress()) return; // pre-launch reset: nothing goes out (resetLock.ts)
     try {
       const before = event.data?.before.data();
       const afterSnap = event.data?.after;

@@ -1,6 +1,7 @@
 import * as admin from 'firebase-admin';
 import * as logger from 'firebase-functions/logger';
 import { FieldValue } from 'firebase-admin/firestore';
+import { resetInProgress } from './resetLock';
 
 // Scheduled-job health — jobHealth/{jobName} (admin read, server write):
 // { lastRunAt, lastOkAt, lastErrorAt, lastError (≤ 300 chars), durationMs }. Shown in
@@ -9,6 +10,11 @@ import { FieldValue } from 'firebase-admin/firestore';
 // breaks the job itself.
 
 export async function trackJob(name: string, run: () => Promise<unknown>): Promise<void> {
+  // Pre-launch reset (resetLock.ts): the job doesn't run and jobHealth isn't written.
+  if (await resetInProgress()) {
+    logger.info('[jobHealth] skipped — pre-launch reset in progress', { name });
+    return;
+  }
   const ref = admin.firestore().collection('jobHealth').doc(name);
   const started = Date.now();
   try {

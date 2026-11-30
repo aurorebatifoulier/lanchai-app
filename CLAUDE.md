@@ -1685,19 +1685,44 @@ a snapshot indefinitely).
   `MediaLibrary.requestPermissionsAsync(true)` (write-only), picking uses the system picker.
   Never add a READ_MEDIA permission without a Play declaration.
 
-- **Pre-beta test-data cleanup (2026-11-05) — built, NOT run.** `functions/scripts/
-  cleanupTestData.ts` (logic: `planCleanup` reads only, `runCleanup` applies, `describePlan`
-  never prints personal data) + CLI `functions/scripts/cleanup-test-data.ts`:
-  `cd functions && npm run cleanup:test-data` = dry run; `-- --run` = type the project id
-  to apply (TTY only, refuses with emulator env vars or no admin). Credentials = the
-  developer's Google account via `gcloud auth application-default login` (no key file).
-  Keeps products (counters reset + `stockAdjustments` audit line per stock field), config,
-  collections, homeSlides, savedReplies, promoCodes (usage reset), admins, jobHealth and
-  ADMIN accounts (Auth + `ADMIN_PROFILE_FIELDS` only); deletes every other Auth user
-  (guests included), users docs, `WIPE_COLLECTIONS` and `WIPE_STORAGE_PREFIXES` +
-  non-admin profile photos. Auth is deleted LAST so a failed run can be repeated. Tested on
-  the emulators (`functions/test/cleanupTestData.test.ts`). When adding a NEW collection or
-  Storage folder holding renter data, add it to these lists.
+- **Pre-launch reset (2026-11-30) — built, NOT run (replaces the pre-beta cleanup script).**
+  One-time owner script: logic `functions/scripts/prelaunchReset.ts` (`planReset` reads only,
+  `runReset` applies, `lockAndRun`, `blockers`, `choicesTemplate`, `describeReset` — never a
+  renter's name / email / phone) + CLI `functions/scripts/prelaunch-reset.ts`.
+  `cd functions && npm run reset:prelaunch` = DRY RUN: DELETE / KEEP counts per collection,
+  subcollection and Storage folder, "looks like test" flags, blockers; writes
+  `scripts/reset-choices.json` (gitignored: `keepAccounts` (emails / uids) + `keep: true|false`
+  per product, collection / pack, home slide, promo code — suggestions from STRONG flags).
+  `-- --run --backup-done=gs://lanchai-app-backups/firestore-YYYY-MM-DD` (finished export
+  < 24 h, then type the project id; TTY only, no emulator vars). `-- --unlock` after a killed run.
+  **Backup first:** `gcloud storage buckets create gs://lanchai-app-backups
+  --location=asia-southeast1` (once) · `gcloud firestore export
+  gs://lanchai-app-backups/firestore-YYYY-MM-DD` · `gcloud storage cp -r
+  "gs://lanchai-app.firebasestorage.app/*" gs://lanchai-app-backups/storage-YYYY-MM-DD/` ·
+  `firebase auth:export ~/lanchai-backups/auth-YYYY-MM-DD.json` (password hashes — local,
+  private). Restore: `gcloud firestore import …`, `gcloud storage cp -r` back, `firebase
+  auth:import`.
+  DELETES `DELETE_COLLECTIONS` (all activity + renter data, incl. jobHealth), `config/emailHealth`,
+  every Auth user / users doc except admins + allow-list (kept ones reduced to
+  `PROFILE_FIELDS`, subcollections emptied), `DELETE_STORAGE` + non-kept profile photos, and
+  the catalogue docs marked `keep: false` (+ their `products/`, `collections/`, `homeSlides/`
+  folders). KEEPS config/*, admins, savedReplies, onboarding photos, kept products (stock
+  counters 0, `averageRating` / `rentalsByMonth` removed, `stockAdjustments` cleared), kept
+  promo codes (use counters 0, `uses/` emptied), `REFERRALWELCOME` (system) always. BLOCKS on
+  an unclassified Firestore collection / Storage folder, an undecided item, an unknown
+  allow-list account, a KEPT collection / pack / slide / promo scope pointing to a DELETED
+  product / collection, or a leftover lock. Order numbers have no counter. Auth goes LAST
+  (repeatable run); the run ends with the inventory again (`leftToDelete` = 0).
+  **Nothing goes out during a run — `config/resetLock`** (`functions/src/resetLock.ts`:
+  `{active, expiresAtMs (2 h, extended per step), previousEmailLive}`, cached 10 s per
+  instance): EVERY Firestore trigger starts with `if (await resetInProgress()) return;`,
+  `trackJob` skips scheduled jobs (no jobHealth write), `sendEmail` returns `'paused'` (security
+  and owner alerts included). `lockAndRun` also forces email test mode and restores the
+  previous value + removes the lock in a `finally` (Ctrl+C stops after the current step).
+  `tests/unit/resetLock.test.ts` fails when a trigger lacks the guard — a NEW trigger must
+  start with it. Callables are not paused: don't use the app during the reset. Tested on the
+  emulators (`functions/test/prelaunchReset.test.ts`). When adding a NEW collection or Storage
+  folder, classify it in `prelaunchReset.ts` (else the dry run flags it as unclassified).
 - **Accessibility (2026-11-05).** Every icon-only button has `accessibilityRole="button"` +
   an `accessibilityLabel` ("Back", "Close", "Remove photo", "Clear date", "Previous month",
   dynamic ones like "Save to liked" / "4 stars") and a ≥ 44 pt tap area (size or

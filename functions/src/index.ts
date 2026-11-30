@@ -22,6 +22,7 @@ import { releaseStockMoves } from './shared/returnStock';
 import { sendLateReturnEmail } from './email/triggers';
 import { dueLateAlerts, planLateEmails, type LateAlertKey, type LateRow } from './lateAlerts';
 import { trackJob } from './jobHealth';
+import { resetInProgress } from './resetLock';
 
 // Transactional emails (Brevo) — see functions/src/email/.
 export * from './email/triggers';
@@ -260,6 +261,7 @@ export const lateReturnAlerts = onSchedule(
 export const syncBookingHold = onDocumentWritten(
   { document: 'reservations/{reservationId}', region: 'asia-southeast1' },
   async event => {
+    if (await resetInProgress()) return; // pre-launch reset: nothing goes out (resetLock.ts)
     const renterId: string | undefined =
       event.data?.after.data()?.renterId ?? event.data?.before.data()?.renterId;
     if (!renterId) return;
@@ -406,6 +408,7 @@ export const releaseSettledStock = onSchedule(
 export const applyRentalCount = onDocumentUpdated(
   { document: 'reservations/{reservationId}', region: 'asia-southeast1' },
   async event => {
+    if (await resetInProgress()) return; // pre-launch reset: nothing goes out (resetLock.ts)
     if (!event.data) return;
 
     const before = event.data.before.data();
@@ -451,6 +454,7 @@ export const applyRentalCount = onDocumentUpdated(
 export const restoreCancelledCoupon = onDocumentUpdated(
   { document: 'reservations/{reservationId}', region: 'asia-southeast1' },
   async event => {
+    if (await resetInProgress()) return; // pre-launch reset: nothing goes out (resetLock.ts)
     try {
       const before = event.data?.before.data();
       const after = event.data?.after.data();
@@ -634,6 +638,7 @@ function creditLoyaltyPoints(
 export const applyLoyaltyPoints = onDocumentUpdated(
   { document: 'reservations/{reservationId}', region: 'asia-southeast1' },
   async event => {
+    if (await resetInProgress()) return; // pre-launch reset: nothing goes out (resetLock.ts)
     if (!event.data) return;
 
     const before = event.data.before.data();
@@ -745,6 +750,7 @@ async function creditReferralIfAny(referredUid: string, reservationId: string): 
 export const applyReviewReward = onDocumentCreated(
   { document: 'reviews/{productId}/reviews/{reservationId}', region: 'asia-southeast1' },
   async event => {
+    if (await resetInProgress()) return; // pre-launch reset: nothing goes out (resetLock.ts)
     try {
       const review = event.data?.data();
       if (!review) return;
@@ -815,6 +821,7 @@ export const expireEarlyAccess = onSchedule(
 export const notifyProductAccessGrant = onDocumentWritten(
   { document: 'products/{productId}', region: 'asia-southeast1' },
   async event => {
+    if (await resetInProgress()) return; // pre-launch reset: nothing goes out (resetLock.ts)
     if (!event.data?.after.exists) return; // skip deletes
 
     const before = event.data.before.exists ? event.data.before.data() : null;
@@ -887,6 +894,7 @@ async function sendAdminNotifs(
 export const notifyBtobSignup = onDocumentWritten(
   { document: 'users/{uid}', region: 'asia-southeast1' },
   async event => {
+    if (await resetInProgress()) return; // pre-launch reset: nothing goes out (resetLock.ts)
     if (!event.data?.after.exists) return; // skip deletes
     const before = event.data.before.exists ? event.data.before.data() : null;
     const after = event.data.after.data()!;
@@ -915,6 +923,7 @@ export const notifyBtobSignup = onDocumentWritten(
 export const notifyClaimFiled = onDocumentWritten(
   { document: 'claims/{claimId}', region: 'asia-southeast1' },
   async event => {
+    if (await resetInProgress()) return; // pre-launch reset: nothing goes out (resetLock.ts)
     if (!event.data?.after.exists || event.data.before.exists) return; // creation only
 
     const adminUids = await activeAdminUids();
@@ -956,6 +965,7 @@ export const notifyClaimFiled = onDocumentWritten(
 export const syncReservationOccupancy = onDocumentWritten(
   { document: 'reservations/{reservationId}', region: 'asia-southeast1' },
   async event => {
+    if (await resetInProgress()) return; // pre-launch reset: nothing goes out (resetLock.ts)
     const occupancyRef = db.collection('reservationOccupancy').doc(event.params.reservationId);
 
     if (!event.data?.after.exists) {

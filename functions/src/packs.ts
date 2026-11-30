@@ -3,6 +3,7 @@ import * as logger from 'firebase-functions/logger';
 import { onDocumentUpdated } from 'firebase-functions/v2/firestore';
 import { FieldValue } from 'firebase-admin/firestore';
 import { packCancelImpact, type OrderLineForPack } from './shared/packs';
+import { resetInProgress } from './resetLock';
 
 // A pack price needs every item of the pack: when one line carrying `packApplied` is
 // cancelled (renter or staff — nothing is charged before pick-up), the OTHER lines of that
@@ -13,6 +14,7 @@ import { packCancelImpact, type OrderLineForPack } from './shared/packs';
 export const removeBrokenPackDiscount = onDocumentUpdated(
   { document: 'reservations/{reservationId}', region: 'asia-southeast1' },
   async event => {
+    if (await resetInProgress()) return; // pre-launch reset: nothing goes out (resetLock.ts)
     try {
       const before = event.data?.before.data();
       const after = event.data?.after.data();

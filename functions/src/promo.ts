@@ -19,6 +19,7 @@ import {
   type PromoType,
 } from './shared/promo';
 import { trackJob } from './jobHealth';
+import { resetInProgress } from './resetLock';
 
 // Promo codes + personal wallet — see functions/src/shared/promo.ts. Renters never read
 // promoCodes (firestore.rules); promoGrants/{CODE}_{uid} (the wallet) is server-written,
@@ -279,6 +280,7 @@ export const adminRevokeGrant = onCall({ region: REGION }, async request => {
 export const restoreCancelledPromo = onDocumentUpdated(
   { document: 'reservations/{reservationId}', region: REGION },
   async event => {
+    if (await resetInProgress()) return; // pre-launch reset: nothing goes out (resetLock.ts)
     try {
       const before = event.data?.before.data();
       const after = event.data?.after.data();

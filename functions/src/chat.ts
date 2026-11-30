@@ -5,6 +5,7 @@ import { onDocumentCreated } from 'firebase-functions/v2/firestore';
 import { FieldValue } from 'firebase-admin/firestore';
 import { closedPeriod, DEFAULT_AUTO_REPLY } from './shared/shop';
 import { vteIsoDay } from './shared/dates';
+import { resetInProgress } from './resetLock';
 
 // Chat (conversations/{renterId}/messages/{id}):
 // • a renter writes while the shop is closed → ONE automatic LANCHAI reply per closed
@@ -48,6 +49,7 @@ async function notifyOnMyWay(renterId: string, reservationId: string): Promise<v
 export const onChatMessage = onDocumentCreated(
   { document: 'conversations/{conversationId}/messages/{messageId}', region: REGION },
   async event => {
+    if (await resetInProgress()) return; // pre-launch reset: nothing goes out (resetLock.ts)
     const m = event.data?.data();
     if (!m) return;
     const conversationId = event.params.conversationId;

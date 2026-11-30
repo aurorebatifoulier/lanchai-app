@@ -5,8 +5,10 @@ import * as logger from 'firebase-functions/logger';
 import {
   BREVO_API_KEY, BREVO_ENDPOINT, EMAIL_SENDER, EMAIL_REPLY_TO, DEFAULT_TEST_REDIRECT,
 } from './config';
+import { resetInProgress } from '../resetLock';
 
-export type SendResult = 'sent' | 'failed' | 'failed_auth' | 'no_recipient';
+/** 'paused' = a pre-launch reset is running (resetLock.ts): nothing was sent. */
+export type SendResult = 'sent' | 'failed' | 'failed_auth' | 'no_recipient' | 'paused';
 
 export interface OutgoingEmail {
   to: { email: string; name?: string };
@@ -59,6 +61,11 @@ export async function getEmailMode(): Promise<EmailMode> {
  */
 export async function sendEmail(email: OutgoingEmail, mode?: EmailMode): Promise<SendResult> {
   if (!email.to.email || !EMAIL_RE.test(email.to.email)) return 'no_recipient';
+  // Pre-launch reset: NOTHING leaves, not even security emails or owner alerts.
+  if (await resetInProgress()) {
+    logger.info('[email] paused — pre-launch reset in progress', { tag: email.tag });
+    return 'paused';
+  }
 
   const m = mode ?? await getEmailMode();
   const redirected = !m.live && !email.bypassRedirect && !email.security && !email.ownerAlert;

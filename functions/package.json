@@ -9,7 +9,7 @@
     "serve": "npm run build && firebase emulators:start --only functions",
     "deploy": "firebase deploy --only functions",
     "test": "node --import tsx --import ./test/setup.ts --test --test-concurrency=1 \"test/**/*.test.ts\"",
-    "cleanup:test-data": "tsx scripts/cleanup-test-data.ts",
+    "reset:prelaunch": "tsx scripts/prelaunch-reset.ts",
     "migrate:categories": "tsx scripts/migrate-categories.ts"
   },
   "dependencies": {

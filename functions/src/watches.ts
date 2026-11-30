@@ -10,6 +10,7 @@ import { vteDay, vteIsoDay } from './shared/dates';
 import { productThumb } from './shared/productImage';
 import { arrivedCategories, categoryLabel } from './shared/categories';
 import { trackJob } from './jobHealth';
+import { resetInProgress } from './resetLock';
 
 // "Notify me" (Liked) — availabilityWatches/{uid}_{productId} (renter-written). Hourly:
 // for each WATCHED product (published, not manually unavailable), look for the first
@@ -117,6 +118,7 @@ export const availabilityWatchJob = onSchedule(
 export const onCategoryArrival = onDocumentWritten(
   { document: 'products/{productId}', region: REGION, secrets: [BREVO_API_KEY] },
   async event => {
+    if (await resetInProgress()) return; // pre-launch reset: nothing goes out (resetLock.ts)
     const before = event.data?.before.data();
     const after = event.data?.after.data();
     const productName = String(after?.name ?? 'A new item');

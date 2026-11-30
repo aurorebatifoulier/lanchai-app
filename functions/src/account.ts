@@ -4,6 +4,7 @@ import { accountUid } from './authGuard';
 import * as logger from 'firebase-functions/logger';
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { onDocumentWritten } from 'firebase-functions/v2/firestore';
+import { resetInProgress } from './resetLock';
 
 const REGION = 'asia-southeast1';
 
@@ -14,6 +15,7 @@ const REGION = 'asia-southeast1';
 export const syncProductRating = onDocumentWritten(
   { document: 'reviews/{productId}/reviews/{reservationId}', region: REGION },
   async event => {
+    if (await resetInProgress()) return; // pre-launch reset: nothing goes out (resetLock.ts)
     const productId = event.params.productId;
     const db = admin.firestore();
     try {

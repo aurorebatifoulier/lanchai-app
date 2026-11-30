@@ -7,6 +7,7 @@ import { BREVO_API_KEY } from './email/config';
 import { sendAccountEmail, itemAddedEmail } from './email/triggers';
 import { itemRequestRenterMessage, requestQuote, type ItemRequestStatus } from './shared/itemRequests';
 import { productThumb } from './shared/productImage';
+import { resetInProgress } from './resetLock';
 
 // "Ask for an item" (requests/{id}) — admin alert on a new request, and ONE in-app
 // message to the renter per status change (ordered / declined / added — claimed in a
@@ -19,6 +20,7 @@ const db = () => admin.firestore();
 export const onItemRequestCreated = onDocumentCreated(
   { document: 'requests/{requestId}', region: REGION },
   async event => {
+    if (await resetInProgress()) return; // pre-launch reset: nothing goes out (resetLock.ts)
     const r = event.data?.data();
     if (!r) return;
     const admins = await activeAdminUids();
@@ -36,6 +38,7 @@ export const onItemRequestCreated = onDocumentCreated(
 export const onItemRequestUpdated = onDocumentUpdated(
   { document: 'requests/{requestId}', region: REGION, secrets: [BREVO_API_KEY] },
   async event => {
+    if (await resetInProgress()) return; // pre-launch reset: nothing goes out (resetLock.ts)
     const before = event.data?.before.data();
     const after = event.data?.after.data();
     if (!before || !after) return;
