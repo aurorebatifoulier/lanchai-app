@@ -20,12 +20,14 @@ const ADMIN = 'adminRst1';
 const A = 'renterRst1';   // deleted
 const K = 'renterRst2';   // allow-list (by email)
 const GUEST = 'guestRst1';
+const STAFF = 'staffRst1'; // admin NOT in keepAdmins → deleted like a renter
 const bucket = () => admin.storage().bucket();
 const put = (p: string) => bucket().file(p).save(Buffer.from('x'), { contentType: 'image/jpeg' });
 const exists = async (p: string) => (await bucket().file(p).exists())[0];
 const PRODUCT = { images: ['https://x/a.jpg'], pricePerDay: 10, retailPrice: 100, deposit: 50, description: 'd', status: 'published', stockLeft: 2 };
 
 const CHOICES: ResetChoices = {
+  keepAdmins: [ADMIN],
   keepAccounts: ['kept@example.com'],
   products: { p1: { keep: true }, p2: { keep: false } },
   collections: { c1: { keep: true }, c2: { keep: false } },
@@ -43,6 +45,9 @@ before(async () => {
   await admin.auth().createUser({ uid: A, email: 'renter@example.com', password: 'secret123' });
   await admin.auth().createUser({ uid: K, email: 'kept@example.com', password: 'secret123' });
   await admin.auth().createUser({ uid: GUEST });
+  await admin.auth().createUser({ uid: STAFF, email: 'staff@example.com', password: 'secret123' });
+  await d.doc(`admins/${STAFF}`).set({ role: 'staff', active: true });
+  await d.doc(`users/${STAFF}`).set({ firstName: 'Sam' });
   await d.doc(`admins/${ADMIN}`).set({ role: 'owner', active: true });
   await d.doc(`users/${ADMIN}`).set({ firstName: 'Ada', loyaltyPoints: 120, loyaltyTier: 'gold' });
   await d.doc(`users/${ADMIN}/favorites/p1`).set({ at: 1 });
@@ -83,13 +88,14 @@ before(async () => {
   await d.doc('promoCodes/REFERRALWELCOME').set({ active: true, system: true, usedCount: 0 });
   // Storage
   for (const p of [`chat-images/${A}/1.jpg`, `idDocs/${K}/id.jpg`, 'rentalAgreements/LNC-1-x/agreement.pdf', 'reservations/LNC-1_1/handover/1.jpg',
-    `profile-photos/${A}/me.jpg`, `profile-photos/${K}/me.jpg`, `profile-photos/${ADMIN}/me.jpg`,
+    `profile-photos/${A}/me.jpg`, `profile-photos/${K}/me.jpg`, `profile-photos/${STAFF}/me.jpg`, `profile-photos/${ADMIN}/me.jpg`,
     'products/p1/a.jpg', 'products/p2/a.jpg', 'homeSlides/s1/a.jpg', 'homeSlides/s2/a.jpg', 'onboarding/s1p1/a.jpg']) await put(p);
 });
 
 test('dry run: inventory, suggestions, blockers — changes nothing', async () => {
   const plan = await planReset({});
-  assert.deepEqual(plan.admins, [ADMIN]);
+  assert.deepEqual(plan.admins, [ADMIN, STAFF].sort(), 'no keepAdmins → every admin kept');
+  assert.deepEqual(plan.adminsToDelete, []);
   assert.equal(plan.items.find(i => i.id === 'p2')!.suggestion, false, 'test-like product suggested for deletion');
   assert.equal(plan.items.find(i => i.id === 'p1')!.suggestion, true);
   assert.ok(plan.items.find(i => i.id === 'REFERRALWELCOME')!.system);
@@ -112,7 +118,7 @@ test('dry run: inventory, suggestions, blockers — changes nothing', async () =
   await bucket().file('weird/file.txt').delete();
   // Nothing changed
   assert.ok((await db().doc('reservations/LNC-1_1').get()).exists);
-  assert.equal((await admin.auth().listUsers()).users.length, 4);
+  assert.equal((await admin.auth().listUsers()).users.length, 5);
 });
 
 test('a kept pack listing a deleted product blocks --run', async () => {
@@ -120,6 +126,24 @@ test('a kept pack listing a deleted product blocks --run', async () => {
   assert.ok(blockers(plan).some(b => /Broken reference: collection "Weekend by the river"/.test(b)));
   assert.ok(blockers(plan).some(b => /home slide "Rent it"/.test(b)));
   assert.deepEqual(blockers(await planReset(CHOICES)), []);
+});
+
+test('keepAdmins: shown in the dry run; empty or without an active owner blocks --run', async () => {
+  const plan = await planReset(CHOICES);
+  assert.deepEqual(plan.admins, [ADMIN]);
+  assert.deepEqual(plan.adminsToDelete, [STAFF]);
+  assert.ok(plan.authToDelete.some(u => u.uid === STAFF));
+  assert.ok(plan.usersDocsToDelete.includes(STAFF));
+  assert.match(describeReset(plan), new RegExp(`DELETE ${STAFF} · staff`));
+  assert.match(describeReset(plan), new RegExp(`KEEP   ${ADMIN} · owner`));
+  assert.deepEqual(choicesTemplate(plan, CHOICES).keepAdmins, [ADMIN]);
+  assert.deepEqual(choicesTemplate(await planReset({}), {}).keepAdmins, [ADMIN, STAFF].sort(), 'default: every admin');
+  assert.ok(blockers(await planReset({ ...CHOICES, keepAdmins: [] })).some(b => /keepAdmins is empty/.test(b)));
+  assert.ok(blockers(await planReset({ ...CHOICES, keepAdmins: [STAFF] })).some(b => /No ACTIVE OWNER/.test(b)));
+  assert.ok(blockers(await planReset({ ...CHOICES, keepAdmins: [ADMIN, 'nobody'] })).some(b => /"nobody" is not an admin/.test(b)));
+  await db().doc(`admins/${ADMIN}`).update({ active: false });
+  assert.ok(blockers(await planReset(CHOICES)).some(b => /No ACTIVE OWNER/.test(b)), 'an inactive owner does not count');
+  await db().doc(`admins/${ADMIN}`).update({ active: true });
 });
 
 test('the email setting is restored and the lock removed even when the run fails', async () => {
@@ -176,6 +200,9 @@ test('run: deletes test data, keeps the chosen catalogue — and nothing goes ou
   assert.ok((await d.doc('config/shop').get()).exists);
   assert.ok((await d.doc('savedReplies/r1').get()).exists);
   assert.ok((await d.doc(`admins/${ADMIN}`).get()).exists);
+  assert.equal((await d.doc(`admins/${STAFF}`).get()).exists, false, 'admin not in keepAdmins deleted');
+  assert.equal((await d.doc(`users/${STAFF}`).get()).exists, false);
+  assert.equal(await exists(`profile-photos/${STAFF}/me.jpg`), false);
   const p1 = (await d.doc('products/p1').get()).data()!;
   assert.equal(p1.name, 'Camping tent');
   assert.equal(p1.stockLeft, 2);

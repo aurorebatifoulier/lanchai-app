@@ -6,7 +6,8 @@
 // orders + their mirrors, holds, agreements, incidents, claims, audit log, reviews, chats,
 // notifications, item requests, watches, ID / residency records, loyalty / referral / promo
 // wallets, broadcasts, rate-limit docs, job health — plus config/emailHealth, every renter
-// account (Auth + users doc) not on the admins list or the keepAccounts allow-list, and the
+// account (Auth + users doc) not on the keepAdmins list (default: every admin) or the
+// keepAccounts allow-list — a deleted admin also loses admins/{uid} —, and the
 // matching Storage folders (DELETE_STORAGE + non-kept profile photos).
 // KEEPS: config/* (except emailHealth), admins, saved replies; and — from the choices file —
 // the products (stock + counters reset, stock log cleared), collections / packs, home
@@ -70,7 +71,10 @@ const PRODUCT_REMOVE = ['averageRating', 'rentalsByMonth'] as const;
 
 export interface ChoiceEntry { keep: boolean | null; name?: string; flags?: string[]; [k: string]: unknown }
 export interface ResetChoices {
-  /** Renter accounts to keep (email or uid) — admins are always kept. */
+  /** Admin uids to keep (missing = every admin). Admins NOT listed are deleted like renters
+   *  (admins/{uid}, users doc, Auth, Storage files). Must keep ≥ 1 active owner. */
+  keepAdmins?: string[];
+  /** Renter accounts to keep (email or uid) — kept admins are always kept. */
   keepAccounts?: string[];
   products?: Record<string, ChoiceEntry>;
   collections?: Record<string, ChoiceEntry>;
@@ -177,7 +181,15 @@ export interface PlanItem {
 
 export interface ResetPlan {
   projectId: string;
+  /** Kept admins. */
   admins: string[];
+  /** Every admin with its role (missing role = owner, missing active = true — adminAuth.ts). */
+  allAdmins: { uid: string; role: 'owner' | 'staff'; active: boolean }[];
+  adminsToDelete: string[];
+  /** keepAdmins entries that aren't admins. */
+  adminsNotFound: string[];
+  /** keepAdmins was given (else: every admin kept by default). */
+  keepAdminsListed: boolean;
   keptAccounts: string[];
   accountsNotFound: string[];
   authToDelete: { uid: string; kind: 'anonymous' | 'account' }[];
@@ -252,9 +264,19 @@ export async function planReset(choices: ResetChoices, nowMs = Date.now()): Prom
   const bucket = admin.storage().bucket();
 
   // Accounts
-  const admins = (await db.collection('admins').listDocuments()).map(r => r.id).sort();
+  const allAdmins = (await db.collection('admins').get()).docs.map(d => ({
+    uid: d.id,
+    role: (d.get('role') === 'staff' ? 'staff' : 'owner') as 'owner' | 'staff',
+    active: d.get('active') !== false,
+  })).sort((a, b) => a.uid.localeCompare(b.uid));
+  const keepAdminsListed = Array.isArray(choices.keepAdmins);
+  const listedAdmins = new Set((choices.keepAdmins ?? []).map(u => String(u).trim()).filter(Boolean));
+  const admins = allAdmins.map(a => a.uid).filter(uid => !keepAdminsListed || listedAdmins.has(uid));
+  const adminsToDelete = allAdmins.map(a => a.uid).filter(uid => !admins.includes(uid));
+  const adminsNotFound = [...listedAdmins].filter(uid => !allAdmins.some(a => a.uid === uid));
   const isAdmin = new Set(admins);
   const { uids: allowed, notFound: accountsNotFound } = await resolveAccounts(choices.keepAccounts ?? []);
+  // A deleted admin listed in keepAccounts stays as a plain account (admin rights removed).
   const keptAccounts = allowed.filter(u => !isAdmin.has(u)).sort();
   const keep = new Set([...admins, ...keptAccounts]);
   const authToDelete = (await listAllAuthUsers()).filter(u => !keep.has(u.uid))
@@ -396,7 +418,7 @@ export async function planReset(choices: ResetChoices, nowMs = Date.now()): Prom
 
   return {
     projectId: admin.app().options.projectId ?? process.env.GCLOUD_PROJECT ?? '?',
-    admins, keptAccounts, accountsNotFound, authToDelete, usersDocsToDelete, profilesToClean,
+    admins, allAdmins, adminsToDelete, adminsNotFound, keepAdminsListed, keptAccounts, accountsNotFound, authToDelete, usersDocsToDelete, profilesToClean,
     deleteCounts, configKept, configToDelete, keptCounts, items, productResets, promoResets,
     storage, storageToDelete, unclassified, brokenRefs, staleLock,
   };
@@ -410,14 +432,18 @@ export function blockers(plan: ResetPlan): string[] {
   const undecided = plan.items.filter(i => !i.system && (!i.fromFile || i.keep === null));
   if (undecided.length) out.push(`${undecided.length} item(s) not decided in reset-choices.json (missing or "keep": null): ${undecided.slice(0, 8).map(i => `${i.kind}/${i.id}`).join(', ')}${undecided.length > 8 ? '…' : ''}`);
   out.push(...plan.brokenRefs.map(r => `Broken reference: ${r}`));
-  if (plan.admins.length === 0) out.push('No admin account — the shop would have no owner.');
+  for (const a of plan.adminsNotFound) out.push(`keepAdmins: "${a}" is not an admin`);
+  if (plan.keepAdminsListed && plan.admins.length === 0) out.push('keepAdmins is empty — the shop would have no admin.');
+  if (!plan.allAdmins.some(a => plan.admins.includes(a.uid) && a.role === 'owner' && a.active)) {
+    out.push('No ACTIVE OWNER would be kept — add one to keepAdmins.');
+  }
   if (plan.staleLock) out.push('config/resetLock is still there (a previous run was interrupted) — run with --unlock first.');
   return out;
 }
 
 /** The choices file the dry run writes: existing decisions kept, new items get the suggestion. */
 export function choicesTemplate(plan: ResetPlan, existing: ResetChoices): ResetChoices {
-  const out: ResetChoices = { keepAccounts: existing.keepAccounts ?? [] };
+  const out: ResetChoices = { keepAdmins: existing.keepAdmins ?? plan.allAdmins.map(a => a.uid), keepAccounts: existing.keepAccounts ?? [] };
   for (const kind of CHOICE_KINDS) {
     const entries: Record<string, ChoiceEntry> = {};
     for (const it of plan.items.filter(i => i.kind === kind && !i.system)) {
@@ -486,7 +512,11 @@ export async function runReset(plan: ResetPlan, opts: RunOptions = {}): Promise<
   await step();
   for (const uid of plan.usersDocsToDelete) await db.recursiveDelete(db.collection('users').doc(uid));
   summary['users (deleted)'] = plan.usersDocsToDelete.length;
-  log(`deleted ${plan.usersDocsToDelete.length} renter profiles`);
+  log(`deleted ${plan.usersDocsToDelete.length} profiles (renters + admins not kept)`);
+  // Admins not in keepAdmins lose their admin rights now (their Auth account goes last).
+  for (const uid of plan.adminsToDelete) await db.recursiveDelete(db.collection('admins').doc(uid));
+  summary['admins (deleted)'] = plan.adminsToDelete.length;
+  if (plan.adminsToDelete.length) log(`deleted ${plan.adminsToDelete.length} admins not in keepAdmins`);
   for (const p of plan.profilesToClean) {
     const ref = db.collection('users').doc(p.uid);
     for (const c of p.subcollections) await db.recursiveDelete(ref.collection(c));
@@ -608,7 +638,8 @@ export function describeReset(plan: ResetPlan): string {
     `Project: ${plan.projectId}`,
     '',
     'ACCOUNTS',
-    `  KEEP   admins ${plan.admins.length}${plan.admins.length ? ` (${plan.admins.join(', ')})` : ''}`,
+    `  ADMINS — ${plan.keepAdminsListed ? 'keepAdmins from your choices' : 'no keepAdmins: every admin kept'}`,
+    ...plan.allAdmins.map(a => `    ${plan.admins.includes(a.uid) ? 'KEEP  ' : 'DELETE'} ${a.uid} · ${a.role}${a.active ? '' : ' (inactive)'}`),
     `  KEEP   allow-list ${plan.keptAccounts.length}${plan.keptAccounts.length ? ` (${plan.keptAccounts.join(', ')})` : ''}`,
     `  DELETE Auth users ${plan.authToDelete.length} (${anon} guests, ${plan.authToDelete.length - anon} accounts)`,
     `  DELETE users docs ${plan.usersDocsToDelete.length} (with bag, favorites, loyaltyHistory)`,
@@ -647,7 +678,7 @@ export function describeReset(plan: ResetPlan): string {
 
 /** Totals left to delete (0 everywhere after a successful run). */
 export function leftToDelete(plan: ResetPlan): number {
-  return plan.authToDelete.length + plan.usersDocsToDelete.length
+  return plan.authToDelete.length + plan.usersDocsToDelete.length + plan.adminsToDelete.length
     + plan.deleteCounts.reduce((s, c) => s + c.docs, 0) + plan.configToDelete.length
     + plan.items.filter(i => i.keep === false).length + plan.storageToDelete.length
     + plan.productResets.length + plan.promoResets.length

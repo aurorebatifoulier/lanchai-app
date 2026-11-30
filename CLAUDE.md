@@ -1691,7 +1691,9 @@ a snapshot indefinitely).
   renter's name / email / phone) + CLI `functions/scripts/prelaunch-reset.ts`.
   `cd functions && npm run reset:prelaunch` = DRY RUN: DELETE / KEEP counts per collection,
   subcollection and Storage folder, "looks like test" flags, blockers; writes
-  `scripts/reset-choices.json` (gitignored: `keepAccounts` (emails / uids) + `keep: true|false`
+  `scripts/reset-choices.json` (gitignored: `keepAdmins` (uids; missing = every admin — an
+  admin NOT listed is deleted like a renter: `admins/{uid}`, users doc, Auth, Storage files;
+  BLOCKS when empty or without an ACTIVE OWNER), `keepAccounts` (emails / uids) + `keep: true|false`
   per product, collection / pack, home slide, promo code — suggestions from STRONG flags).
   `-- --run --backup-done=gs://lanchai-app-backups/firestore-YYYY-MM-DD` (finished export
   < 24 h, then type the project id; TTY only, no emulator vars). `-- --unlock` after a killed run.
@@ -1703,7 +1705,7 @@ a snapshot indefinitely).
   private). Restore: `gcloud firestore import …`, `gcloud storage cp -r` back, `firebase
   auth:import`.
   DELETES `DELETE_COLLECTIONS` (all activity + renter data, incl. jobHealth), `config/emailHealth`,
-  every Auth user / users doc except admins + allow-list (kept ones reduced to
+  every Auth user / users doc except kept admins + allow-list (kept ones reduced to
   `PROFILE_FIELDS`, subcollections emptied), `DELETE_STORAGE` + non-kept profile photos, and
   the catalogue docs marked `keep: false` (+ their `products/`, `collections/`, `homeSlides/`
   folders). KEEPS config/*, admins, savedReplies, onboarding photos, kept products (stock
