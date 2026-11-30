@@ -22,6 +22,7 @@ import {
 } from '@/functions/src/shared/rentalAgreement';
 import { toSignatureSvg, type Signature } from '@/components/SignaturePad';
 import { discountOf } from '@/functions/src/shared/promo';
+import { rentalCapNote } from '@/functions/src/shared/pricing';
 import { markdownToHtml } from '@/utils/markdownHtml';
 
 // Rental agreement signed at pick-up — app side: gathers the data, renders the HTML
@@ -118,6 +119,7 @@ export function buildAgreementData(args: {
       returnLabel: r.returnLabel,
       durationDays: r.durationDays,
       pricePerDay: r.pricePerDay,
+      rentalCapPct: r.rentalCapped ? r.rentalCapPct ?? null : null,
       subtotal,
       couponDiscount: discountOf(r)?.amount ?? Math.max(0, subtotal - total),
       discountLabel: discountOf(r)?.label ?? null,
@@ -223,7 +225,7 @@ export function buildAgreementHtml(data: AgreementData, opts: {
       <div class="row"><span class="name">${esc(l.productName)} <span class="qty">${esc(A.qty(l.quantity))}</span></span></div>
       <div class="muted">${esc(A.from)}: ${esc(l.pickupLabel)} &middot; ${esc(A.to)}: ${esc(l.returnLabel)}</div>
       <table>
-        <tr><td>${esc(A.rental)}<div class="muted small">${esc(A.rentalDays(l.durationDays, num(l.pricePerDay)))}</div></td><td class="v">${lak(l.subtotal)}</td></tr>
+        <tr><td>${esc(A.rental)}<div class="muted small">${esc(A.rentalDays(l.durationDays, num(l.pricePerDay)))}${l.rentalCapPct ? ` · ${esc(rentalCapNote(l.rentalCapPct))}` : ''}</div></td><td class="v">${lak(l.subtotal)}</td></tr>
         ${l.couponDiscount > 0 ? `<tr><td>${esc(l.discountLabel ?? A.coupon)}</td><td class="v">&minus;${lak(l.couponDiscount)}</td></tr>
         <tr><td class="label">${esc(A.rentalTotal)}</td><td class="v">${lak(l.total)}</td></tr>` : ''}
         <tr><td>${esc(A.deposit)}<div class="muted small">${esc(A.depositDetail(l.quantity, num(l.depositPerUnit)))}</div></td><td class="v">${lak(l.deposit)}</td></tr>

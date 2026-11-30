@@ -1229,7 +1229,7 @@ a snapshot indefinitely).
   `openQuickAdd(product, { range })`. Signal "★ · n reviews · ↻ n rentals · n this month"
   (rating from the first review HERE, unlike the cards). Tier cells (K format, 1–2 d
   carbon, cheapest light amber), full week = 7 × `getEffectiveRate(7)`. How it works:
-  the renter's ACTUAL deposit = `toLak(deposit) × depositPercentFor(type, tier) / 100`
+  the renter's ACTUAL deposit = `depositForLine(deposit, rate, depositPercentFor(type, tier), 1)`
   (same as booking), resident hint (`useResidentPromo`), weekend points
   (`loyaltyPointsFor`), pick-up street from `config/shop`. Reviews: 1 read (latest) +
   `/reviews/[productId]` (paged, NOT under app/product/[id]/). Pairs well with: same
@@ -1247,7 +1247,7 @@ a snapshot indefinitely).
   same blocks and the same "Confirm booking". Confirm order (both): business document →
   ID step → phone → `createBooking` (server checks unchanged). **Deposit = PER UNIT:**
   `depositForLine()` (`shared/pricing.ts`, used by `priceLine`, the booking screen, the
-  bag and the bag checkout) = `Math.round(toLak(deposit) × depositPercentFor / 100)` per
+  bag and the bag checkout) = `toLak(deposit × depositPercentFor / 100)` (rounded UP once) per
   unit, then × quantity. `createReservations` freezes `deposit` (the LINE total — what
   handover, settlement, receipts and emails all read) + `depositPerUnit` (display:
   "2 × 500,000 LAK" on the booking total, admin detail and handover checklist). Older
@@ -1728,6 +1728,19 @@ a snapshot indefinitely).
 - **`usageExamples` removed (2026-11-30).** No longer on the product page, the admin form,
   the search index, the `Product` type or the import; old docs may still carry the field — it
   is simply never read or written (the form uses `updateDoc`, so it isn't deleted either).
+- **LAK rounding + rental cap (2026-11-30) — `functions/src/shared/pricing.ts`.**
+  `toLak()` = USD × rate rounded UP to `LAK_ROUND_STEP` (5,000) — daily rates, deposits
+  (the renter's share converted then rounded ONCE), the cap, every display (`formatLak`), so
+  the screen, the server, the agreement and the receipts always match (they read the frozen
+  LAK figures). Damage suggestions from the replacement value use it too; the late fee keeps
+  its own 1,000 LAK rule (Terms §9). Rental cap: `rentalForLine()` = THE line rental for
+  createReservations (`priceLine`) AND every preview (product page week price, quick add,
+  booking, bag, bag checkout, packs): rate × days × qty, capped at `rentalCapPctOf(config/
+  pricing)` % (default `DEFAULT_RENTAL_CAP_PCT` 60, Shop settings → Money → Rental cap) of
+  `retailPrice` × qty (no value = no cap), before discounts. A capped line freezes
+  `rentalCapped: true` + `rentalCapPct`; `rentalCapNote()` ("Capped at 60% of the item's
+  value") shows under it in the app, the booking email and the agreement (template .7).
+  App hook: `useRentalCapPct()` (`lib/exchangeRate.ts`, the default while loading).
 - **Minimum price — 1 USD a day on EVERY tier (2026-11-30).** `MIN_PRICE_PER_DAY_USD`
   (`functions/src/shared/pricing.ts`, re-exported by `utils/pricing.ts`) is the one value.
   `tierProblems()` = the form rule (each FILLED tier ≥ the minimum and ≤ the shorter filled

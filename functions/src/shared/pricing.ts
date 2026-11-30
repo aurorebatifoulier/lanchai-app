@@ -5,6 +5,8 @@
 // Product prices are USD (tiered by duration); every reservation figure is LAK.
 
 export interface PricedProduct {
+  /** Replacement value, USD — the base of the rental cap (no value = no cap). */
+  retailPrice?: number | null;
   pricePerDay: number;
   price3to6: number;
   price7to13: number;
@@ -96,9 +98,58 @@ export function billableDaysFromMs(pickupAtMs: number, returnAtMs: number): numb
   return Math.max(1, Math.ceil((returnAtMs - pickupAtMs) / (1000 * 60 * 60 * 24)));
 }
 
-/** USD → LAK at the admin exchange rate, rounded to the nearest 1,000 LAK. */
+/** Every LAK amount computed from a USD price is rounded UP to this step — daily rates,
+ *  deposits, the rental cap, displays — so the screen and the counter always match. */
+export const LAK_ROUND_STEP = 5000;
+
+/** Rounds a LAK amount UP to LAK_ROUND_STEP (tolerates float noise: 25,000.0000001 → 25,000). */
+export function roundLakUp(lak: number): number {
+  if (!(lak > 0)) return 0;
+  return Math.ceil(lak / LAK_ROUND_STEP - 1e-9) * LAK_ROUND_STEP;
+}
+
+/** USD → LAK at the admin exchange rate, rounded UP to LAK_ROUND_STEP. */
 export function toLak(usdAmount: number, exchangeRate: number): number {
-  return Math.round((usdAmount * exchangeRate) / 1000) * 1000;
+  return roundLakUp(usdAmount * exchangeRate);
+}
+
+/** Rental cap: one line's rental (before discounts) never exceeds this % of the item's
+ *  replacement value × quantity. Default; config/pricing.rentalCapPct overrides it. */
+export const DEFAULT_RENTAL_CAP_PCT = 60;
+
+/** config/pricing.rentalCapPct when valid (1–100), else the default. */
+export function rentalCapPctOf(config: { rentalCapPct?: unknown } | null | undefined): number {
+  const v = config?.rentalCapPct;
+  return typeof v === 'number' && Number.isFinite(v) && v >= 1 && v <= 100 ? v : DEFAULT_RENTAL_CAP_PCT;
+}
+
+/** The line shown under a capped rental (app, agreement, emails). */
+export const rentalCapNote = (pct: number) => `Capped at ${pct}% of the item's value`;
+
+/**
+ * The rental of one line, all LAK — the ONE formula for createReservations (priceLine) and
+ * every preview (product page, quick add, booking, bag, checkout, packs). Daily rate =
+ * the tier rate (≥ the minimum) rounded up; subtotal = rate × days × quantity, capped at
+ * capPct % of the replacement value (rounded up) × quantity. null = unpriced.
+ */
+export function rentalForLine(input: {
+  product: PricedProduct;
+  days: number;
+  quantity: number;
+  exchangeRate: number;
+  capPct: number;
+}): { pricePerDay: number; subtotal: number; uncappedSubtotal: number; capped: boolean; capPct: number } | null {
+  const rateUsd = getEffectiveRate(input.product, input.days);
+  if (rateUsd === null) return null;
+  const qty = Math.max(1, input.quantity);
+  const pricePerDay = toLak(rateUsd, input.exchangeRate);
+  const uncappedSubtotal = pricePerDay * input.days * qty;
+  const retail = input.product.retailPrice;
+  const capLine = typeof retail === 'number' && retail > 0
+    ? toLak((retail * input.capPct) / 100, input.exchangeRate) * qty
+    : null;
+  const capped = capLine != null && capLine < uncappedSubtotal;
+  return { pricePerDay, subtotal: capped ? capLine : uncappedSubtotal, uncappedSubtotal, capped, capPct: input.capPct };
 }
 
 export interface DepositPercentConfig {
@@ -136,7 +187,8 @@ export function depositForLine(
   depositPercent: number,
   quantity: number,
 ): { depositPerUnit: number; deposit: number } {
-  const depositPerUnit = Math.round(toLak(productDepositUsd || 0, exchangeRate) * depositPercent / 100);
+  // The renter's share of the deposit, converted then rounded UP once (LAK_ROUND_STEP).
+  const depositPerUnit = toLak(((productDepositUsd || 0) * depositPercent) / 100, exchangeRate);
   return { depositPerUnit, deposit: depositPerUnit * Math.max(1, quantity) };
 }
 
@@ -148,15 +200,21 @@ export function priceLine(input: {
   quantity: number;
   exchangeRate: number;
   depositPercent: number;
-}): { durationDays: number; pricePerDay: number; subtotal: number; deposit: number; depositPerUnit: number } | null {
+  /** Rental cap % (rentalCapPctOf(config/pricing)). */
+  capPct?: number;
+}): { durationDays: number; pricePerDay: number; subtotal: number; deposit: number; depositPerUnit: number; rentalCapped: boolean; rentalCapPct: number } | null {
   const durationDays = billableDaysFromMs(input.pickupAtMs, input.returnAtMs);
-  const rateUsd = getEffectiveRate(input.product, durationDays);
-  if (rateUsd === null) return null;
-  const pricePerDay = toLak(rateUsd, input.exchangeRate);
+  const rental = rentalForLine({
+    product: input.product, days: durationDays, quantity: input.quantity,
+    exchangeRate: input.exchangeRate, capPct: input.capPct ?? DEFAULT_RENTAL_CAP_PCT,
+  });
+  if (rental === null) return null;
   return {
     durationDays,
-    pricePerDay,
-    subtotal: pricePerDay * durationDays * input.quantity,
+    pricePerDay: rental.pricePerDay,
+    subtotal: rental.subtotal,
+    rentalCapped: rental.capped,
+    rentalCapPct: rental.capPct,
     ...depositForLine(input.product.deposit, input.exchangeRate, input.depositPercent, input.quantity),
   };
 }

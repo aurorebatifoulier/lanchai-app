@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { doc, getDoc, Timestamp } from 'firebase/firestore';
 import { db } from './firebase';
 import { vatDisplayPercent } from '@/functions/src/shared/receiptData';
+import { rentalCapPctOf, DEFAULT_RENTAL_CAP_PCT } from '@/functions/src/shared/pricing';
 
 export interface PricingConfig {
   exchangeRate: number;
@@ -13,6 +14,8 @@ export interface PricingConfig {
   /** When each rate was last set (Shop settings → Money) — shown on the handover deposit. */
   exchangeRateUpdatedAt?: Timestamp;
   thbToLakRateUpdatedAt?: Timestamp;
+  /** Rental cap: a line's rental never exceeds this % of the item's value (default 60). */
+  rentalCapPct?: number;
 }
 
 /** The rate a handover deposit will use, with the date it was set (falls back to the
@@ -97,4 +100,24 @@ export function useVatPercent(): number | null {
     getVatPercent().then(setRate);
   }, []);
   return rate;
+}
+
+// Rental cap % (config/pricing.rentalCapPct, Shop settings → Money) — the same
+// rentalCapPctOf() as createReservations. The default while loading, so previews never
+// show more than the server would charge.
+export async function getRentalCapPct(): Promise<number> {
+  try {
+    const snap = await getDoc(doc(db, 'config', 'pricing'));
+    return rentalCapPctOf(snap.data() as PricingConfig | undefined);
+  } catch {
+    return DEFAULT_RENTAL_CAP_PCT;
+  }
+}
+
+export function useRentalCapPct(): number {
+  const [pct, setPct] = useState<number>(DEFAULT_RENTAL_CAP_PCT);
+  useEffect(() => {
+    getRentalCapPct().then(setPct);
+  }, []);
+  return pct;
 }

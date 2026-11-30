@@ -16,6 +16,7 @@ import { loyaltyPointsFor, TIER_LABELS, type LoyaltyTierKey } from '../shared/lo
 import { buildReceiptSummary } from '../shared/receiptSummary';
 import { RESIDENCY_REJECTION_REASONS, type ResidencyRejectionKey } from '../shared/residency';
 import { orderDiscountOf } from '../shared/promo';
+import { rentalCapNote } from '../shared/pricing';
 import {
   cancellationOutcome, CANCEL_REASONS, type CancelReason, type CancellationOutcome,
 } from '../shared/cancellation';
@@ -46,6 +47,8 @@ export interface ResData extends ReceiptInput {
   pricePerDay: number;
   durationDays: number;
   subtotal: number;
+  /** Set when the rental was capped (shared rentalForLine) — the % of the item's value. */
+  rentalCapPct?: number | null;
   couponApplied?: { percent: number; discountAmount: number } | null;
   promoApplied?: { code: string; discountAmount: number } | null;
   packApplied?: { title: string; percent: number; discountAmount: number; removedAt?: unknown } | null;
@@ -111,7 +114,7 @@ function itemsCard(items: ResData[], opts: { prices?: boolean; vatPercent?: numb
   }
   for (const r of items) {
     if (opts.prices) {
-      const priceDetail = `${fmtLak(r.pricePerDay)} × ${plural(r.durationDays, 'day')} × ${r.quantity}`;
+      const priceDetail = `${fmtLak(r.pricePerDay)} × ${plural(r.durationDays, 'day')} × ${r.quantity}${r.rentalCapPct ? ` · ${rentalCapNote(r.rentalCapPct).toLowerCase()}` : ''}`;
       inner.push({ type: 'line', name: r.productName, detail: same ? priceDetail : `${range(r)} · ${priceDetail}`, amount: fmtLak(r.subtotal) });
     } else {
       // Names only, compact: "Portable speaker × 2"; per-item dates only when they differ.

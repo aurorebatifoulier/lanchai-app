@@ -31,9 +31,9 @@ import { usePublishedPacks, packOptions } from '@/lib/packs';
 import { removeBagItems, listenBagItems, BagItem } from '@/lib/bag';
 import { sendNotif } from '@/lib/notifications';
 import { Product } from '@/lib/mockData';
-import { getEffectiveRate, billableDaysFromDates, fmtReservationLabel } from '@/utils/pricing';
-import { useExchangeRate, useVatPercent, DEFAULT_VAT_PERCENT } from '@/lib/exchangeRate';
-import { toLak, splitHtVat } from '@/utils/currency';
+import { billableDaysFromDates, fmtReservationLabel, rentalForLine, rentalCapNote } from '@/utils/pricing';
+import { useExchangeRate, useVatPercent, useRentalCapPct, DEFAULT_VAT_PERCENT } from '@/lib/exchangeRate';
+import { splitHtVat } from '@/utils/currency';
 import { useLoyaltyConfig, depositPercentFor, isLoyaltyExcluded, TIER_LABELS } from '@/lib/loyalty';
 import { getProductAccessState } from '@/utils/productAccess';
 import { needsBtobDocument } from '@/utils/btob';
@@ -61,6 +61,7 @@ interface CheckoutItem {
   quantity:     number;
   pricePerDay:  number;
   subtotal:     number;
+  capNote:      string | null;
   deposit:      number;
   pickupLabel:  string;
   returnLabel:  string;
@@ -74,6 +75,7 @@ export default function BagSummaryScreen() {
   const router       = useRouter();
   const { user }     = useAuth();
   const exchangeRate = useExchangeRate();
+  const capPct = useRentalCapPct();
   const vatPercent = useVatPercent();
   const loyaltyConfig = useLoyaltyConfig();
 
@@ -139,9 +141,9 @@ export default function BagSummaryScreen() {
       if (pickupDate.getTime() < Date.now() + PICKUP_DELAY_MS) return []; // dates passed — stays in the bag
       if (getProductAccessState(product, profile?.loyaltyTier ?? null).locked) return []; // now restricted — never create a reservation for this item
       const days = billableDaysFromDates(pickupDate, returnDate);
-      const rateUsd = getEffectiveRate(product, days);
-      if (rateUsd === null) return []; // unpriced — never create a reservation for this item
-      const rateLak = toLak(rateUsd, exchangeRate);
+      // The server's formula (shared rentalForLine): rounded-up daily rate + rental cap.
+      const rental = rentalForLine({ product, days, quantity: raw.quantity, exchangeRate, capPct });
+      if (rental === null) return []; // unpriced — never create a reservation for this item
       const depositPercent = depositPercentFor(profile?.customerType, profile?.loyaltyTier, loyaltyConfig);
       // Per unit × quantity — the server's formula (shared depositForLine).
       const depositLak = depositForLine(product.deposit, exchangeRate, depositPercent, raw.quantity).deposit;
@@ -154,14 +156,15 @@ export default function BagSummaryScreen() {
         returnAt:     returnDate.getTime(),
         durationDays: days,
         quantity:     raw.quantity,
-        pricePerDay:  rateLak,
-        subtotal:     rateLak * days * raw.quantity,
+        pricePerDay:  rental.pricePerDay,
+        subtotal:     rental.subtotal,
+        capNote:      rental.capped ? rentalCapNote(rental.capPct) : null,
         deposit:      depositLak,
         pickupLabel:  fmtReservationLabel(pickupDate),
         returnLabel:  fmtReservationLabel(returnDate),
       }];
     });
-  }, [rawItems, productMap, exchangeRate, profile, loyaltyConfig]);
+  }, [rawItems, productMap, exchangeRate, profile, loyaltyConfig, capPct]);
 
   // Bag lines that can't be booked now (no / past dates, unpriced, locked…): they are NOT
   // booked and STAY in the bag — said on screen, never silently dropped.
@@ -351,6 +354,7 @@ export default function BagSummaryScreen() {
                 item.pickupLabel,
                 c.returnArrow(item.returnLabel),
                 `${c.dayLine(item.durationDays, item.pricePerDay.toLocaleString('en-US'), item.quantity)}`,
+                ...(item.capNote ? [item.capNote] : []),
               ]}
               right={`${item.subtotal.toLocaleString('en-US')} LAK`}
             />

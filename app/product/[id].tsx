@@ -44,7 +44,7 @@ import { auth } from '@/lib/auth';
 import type { Product } from '@/lib/mockData';
 import { clientCategoriesOf, displayCategory } from '@/functions/src/shared/categories';
 import { useShopInfo, buildMapsUrl } from '@/lib/shop';
-import { useExchangeRate, useVatPercent } from '@/lib/exchangeRate';
+import { useExchangeRate, useVatPercent, useRentalCapPct } from '@/lib/exchangeRate';
 import { useLoyaltyConfig, depositPercentFor, loyaltyPointsFor } from '@/lib/loyalty';
 import { useMyLoyalty, useAveragePointsPerRental, loyaltyCardSubline } from '@/lib/loyaltyUi';
 import { useResidentPromo } from '@/lib/residency';
@@ -53,7 +53,7 @@ import { listenBagItems } from '@/lib/bag';
 import { usePublishedCollections } from '@/hooks/useProductSearch';
 import { getProductAccessState } from '@/utils/productAccess';
 import { needsBtobDocument } from '@/utils/btob';
-import { getEffectiveRate, getMinPrice } from '@/utils/pricing';
+import { getMinPrice, rentalForLine, rentalCapNote, depositForLine } from '@/utils/pricing';
 import { toLak } from '@/utils/currency';
 import { PICKUP_DELAY_MS, fetchAllOccupancy, gridAvailability, type OccupancyRecord } from '@/utils/availability';
 import { vteMonthKey } from '@/functions/src/shared/dates';
@@ -92,6 +92,7 @@ export default function ProductDetailScreen() {
   const reduce = useReducedMotion();
   const { user, isAdmin } = useAuth();
   const exchangeRate = useExchangeRate();
+  const capPct = useRentalCapPct();
   const vatPercent = useVatPercent();
   const shop = useShopInfo();
   const loyaltyConfig = useLoyaltyConfig();
@@ -217,17 +218,17 @@ export default function ProductDetailScreen() {
       lak: toLak(usd, exchangeRate),
       discount: t.days > 1 && product.pricePerDay > 0 ? Math.round((1 - usd / product.pricePerDay) * 100) : null,
     }));
-  const weekRate = getEffectiveRate(product, 7);
-  const weekLak = weekRate != null ? lak(weekRate * 7) : null;
-  const weekendRate = getEffectiveRate(product, 2);
-  const weekendLak = weekendRate != null ? lak(weekendRate * 2) : null;
+  // Same formula as the booking and the server (shared rentalForLine: rate rounded up, cap).
+  const week = exchangeRate != null ? rentalForLine({ product, days: 7, quantity: 1, exchangeRate, capPct }) : null;
+  const weekLak = week?.subtotal ?? null;
+  const weekendLak = exchangeRate != null ? rentalForLine({ product, days: 2, quantity: 1, exchangeRate, capPct })?.subtotal ?? null : null;
   const retailLak = product.retailPrice ? lak(product.retailPrice) : null;
   const minUsd = getMinPrice(product);
   const bookable = tiers.length > 0 && !access.locked;
 
   // Actual deposit for this renter (same rule as the booking flow).
   const depositPct = depositPercentFor(profile?.customerType, profile?.loyaltyTier, loyaltyConfig);
-  const depositLak = exchangeRate != null ? Math.round(toLak(product.deposit, exchangeRate) * depositPct / 100) : null;
+  const depositLak = exchangeRate != null ? depositForLine(product.deposit, exchangeRate, depositPct, 1).deposit : null;
   const points = !loyalty.excluded && weekendLak != null ? loyaltyPointsFor(weekendLak) : null;
   const pointsLine = !loyalty.excluded && loyalty.progress ? loyaltyCardSubline(loyalty.progress, avgPoints, loyalty.config) : null;
 
@@ -317,7 +318,7 @@ export default function ProductDetailScreen() {
           <KeyFeatures items={product.keyFeatures ?? []} />
           <ExpandableText text={product.description ?? ''} />
 
-          <PriceTiers tiers={tiers} weekLak={weekLak} vatPct={vatPercent} />
+          <PriceTiers tiers={tiers} weekLak={weekLak} weekCapNote={week?.capped ? rentalCapNote(week.capPct) : null} vatPct={vatPercent} />
           {retailLak != null && weekendLak != null && <WhyBuyProduct retailLak={retailLak} weekendLak={weekendLak} />}
 
           <DetailsCard product={product} />

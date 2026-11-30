@@ -5,6 +5,7 @@ import {
   getRateForDays, getEffectiveRate, getMinPrice, billableDaysFromMs, toLak, depositPercentFor,
   depositForLine, priceLine, couponPercentFor, orderDiscount, type PricedProduct,
   MIN_PRICE_PER_DAY_USD, raiseToMinimum, tierProblems,
+  LAK_ROUND_STEP, roundLakUp, rentalForLine, rentalCapNote, rentalCapPctOf, DEFAULT_RENTAL_CAP_PCT,
 } from '../../functions/src/shared/pricing';
 
 const H = 3_600_000;
@@ -29,9 +30,13 @@ test('24h-block billing: exact day = 1, one minute over = 2, never 0', () => {
   assert.equal(billableDaysFromMs(0, 0), 1);
 });
 
-test('USD → LAK rounded to the nearest 1,000', () => {
-  assert.equal(toLak(10, 21_650), 217_000);
-  assert.equal(toLak(1.04, 21_000), 22_000);
+test('USD → LAK rounded UP to the nearest 5,000', () => {
+  assert.equal(LAK_ROUND_STEP, 5000);
+  assert.equal(toLak(10, 21_650), 220_000);   // 216,500 → 220,000
+  assert.equal(toLak(1, 21_000), 25_000);     // 21,000 → 25,000
+  assert.equal(toLak(1, 20_000), 20_000);     // already a multiple: unchanged
+  assert.equal(toLak(0.1 + 0.2, 100_000), 30_000, 'float noise never adds a step');
+  assert.equal(roundLakUp(0), 0);
 });
 
 test('deposit % by customer type and platinum residents; missing config = 100%', () => {
@@ -44,14 +49,42 @@ test('deposit % by customer type and platinum residents; missing config = 100%',
 
 test('deposit is PER UNIT, rounded first, then × quantity', () => {
   const d = depositForLine(33, 21_650, 50, 3);
-  assert.equal(d.depositPerUnit, 357_000); // toLak(33 × 21,650 = 714,450) = 714,000 × 50%
+  assert.equal(d.depositPerUnit, 360_000); // 33 × 50% × 21,650 = 357,225 → rounded UP once: 360,000
   assert.equal(d.deposit, d.depositPerUnit * 3);
   assert.equal(depositForLine(33, 21_650, 50, 0).deposit, d.depositPerUnit); // quantity ≥ 1
 });
 
 test('priceLine freezes days, LAK daily rate, subtotal and the per-unit deposit', () => {
   const line = priceLine({ product: P, pickupAtMs: 0, returnAtMs: 3 * 24 * H, quantity: 2, exchangeRate: 20_000, depositPercent: 100 })!;
-  assert.deepEqual(line, { durationDays: 3, pricePerDay: 160_000, subtotal: 960_000, depositPerUnit: 1_000_000, deposit: 2_000_000 });
+  assert.deepEqual(line, { durationDays: 3, pricePerDay: 160_000, subtotal: 960_000, depositPerUnit: 1_000_000, deposit: 2_000_000, rentalCapped: false, rentalCapPct: 60 });
+});
+
+test('rental cap: never more than 60% of the value × quantity (Bosch tool set, baby bed set, 30 days)', () => {
+  assert.equal(DEFAULT_RENTAL_CAP_PCT, 60);
+  const RATE = 21_000;
+  // Bosch 108-piece set: 30+ tier 3.11 USD, value 65.96 USD.
+  const bosch: PricedProduct = { pricePerDay: 5.5, price3to6: 4.95, price7to13: 3.93, price14to29: 3.53, price30plus: 3.11, deposit: 65.96, retailPrice: 65.96 };
+  const b = rentalForLine({ product: bosch, days: 30, quantity: 1, exchangeRate: RATE, capPct: 60 })!;
+  assert.equal(b.pricePerDay, 70_000);              // 3.11 × 21,000 = 65,310 → 70,000
+  assert.equal(b.uncappedSubtotal, 2_100_000);
+  assert.equal(b.subtotal, 835_000);                // 60% × 65.96 = 39.576 USD = 831,096 → 835,000
+  assert.equal(b.capped, true);
+  assert.equal(rentalForLine({ product: bosch, days: 30, quantity: 2, exchangeRate: RATE, capPct: 60 })!.subtotal, 1_670_000, '× quantity');
+  // Travel baby bed set (sum of its 3 items): 30+ = 7.37 USD/day, value 225.36 USD.
+  const bed: PricedProduct = { pricePerDay: 13, price3to6: 11.48, price7to13: 9.28, price14to29: 8.35, price30plus: 7.37, deposit: 225.36, retailPrice: 225.36 };
+  const k = rentalForLine({ product: bed, days: 30, quantity: 1, exchangeRate: RATE, capPct: 60 })!;
+  assert.equal(k.uncappedSubtotal, 155_000 * 30);
+  assert.equal(k.subtotal, 2_840_000);              // 135.216 USD = 2,839,536 → 2,840,000
+  // A short rental is far below the cap; no value = no cap.
+  assert.equal(rentalForLine({ product: bed, days: 3, quantity: 1, exchangeRate: RATE, capPct: 60 })!.capped, false);
+  assert.equal(rentalForLine({ product: { ...bosch, retailPrice: null }, days: 30, quantity: 1, exchangeRate: RATE, capPct: 60 })!.capped, false);
+  // priceLine (createReservations) freezes the capped figures.
+  const line = priceLine({ product: bosch, pickupAtMs: 0, returnAtMs: 30 * 24 * H, quantity: 1, exchangeRate: RATE, depositPercent: 100, capPct: 60 })!;
+  assert.deepEqual([line.subtotal, line.rentalCapped, line.rentalCapPct, line.pricePerDay], [835_000, true, 60, 70_000]);
+  assert.equal(rentalCapNote(60), "Capped at 60% of the item's value");
+  assert.equal(rentalCapPctOf({ rentalCapPct: 50 }), 50);
+  assert.equal(rentalCapPctOf({ rentalCapPct: 0 }), 60, 'invalid → default');
+  assert.equal(rentalCapPctOf(null), 60);
 });
 
 test('coupon % comes from config by tier only; invalid = 0', () => {

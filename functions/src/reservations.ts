@@ -4,7 +4,7 @@ import { accountUid } from './authGuard';
 import { FieldValue } from 'firebase-admin/firestore';
 import * as logger from 'firebase-functions/logger';
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
-import { priceLine, depositPercentFor, couponPercentFor, orderDiscount, type PricedProduct } from './shared/pricing';
+import { priceLine, rentalCapPctOf, depositPercentFor, couponPercentFor, orderDiscount, type PricedProduct } from './shared/pricing';
 import {
   effectiveStock, computeAvailableUnits, OCCUPYING_STATUSES, PICKUP_DELAY_MS, type OccupancyRecord,
 } from './shared/availability';
@@ -141,6 +141,7 @@ export const createReservations = onCall({ region: REGION }, async request => {
 
   const exchangeRate = pricingSnap.get('exchangeRate');
   if (typeof exchangeRate !== 'number' || exchangeRate <= 0) fail('pricing-not-configured', 'Pricing is not available right now.');
+  const capPct = rentalCapPctOf(pricingSnap.data());
   const loyaltyCfg = loyaltySnap.data() ?? null;
   const shop = shopSnap.data() ?? {};
   const slots = new Set(buildTimeSlots(shop.openTime, shop.closeTime, shop.lastPickupOffsetMin));
@@ -217,7 +218,7 @@ export const createReservations = onCall({ region: REGION }, async request => {
       const priced = priceLine({
         product: p as unknown as PricedProduct,
         pickupAtMs: it.pickupAtMs, returnAtMs: it.returnAtMs, quantity: it.quantity,
-        exchangeRate, depositPercent,
+        exchangeRate, depositPercent, capPct,
       });
       if (!priced || priced.subtotal <= 0) fail('unpriced', 'This item has no price yet.', { productId: it.productId });
 
@@ -313,6 +314,8 @@ export const createReservations = onCall({ region: REGION }, async request => {
         quantity:     l.it.quantity,
         pricePerDay:  l.pricePerDay,
         subtotal:     l.subtotal,
+        // Rental capped at rentalCapPct % of the item's value × quantity (shared rentalForLine).
+        ...(l.rentalCapped ? { rentalCapped: true, rentalCapPct: l.rentalCapPct } : {}),
         total,
         deposit:      l.deposit,        // per unit × quantity (depositForLine)
         depositPerUnit: l.depositPerUnit,

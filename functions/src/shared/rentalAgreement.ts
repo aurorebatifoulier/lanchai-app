@@ -5,7 +5,7 @@
 // several visits. Never mentions the internal late-return grace period.
 
 /** Bumped whenever the agreement's wording or layout changes (stamped on each agreement). */
-export const AGREEMENT_TEMPLATE_VERSION = '2026-11-27.6'; // .6: full checklist, accessories, defects, photos, deposit method
+export const AGREEMENT_TEMPLATE_VERSION = '2026-11-30.7'; // .7: rental cap note; .6: full checklist, accessories, defects, photos, deposit method
 
 export type AgreementMethod = 'signature' | 'paper';
 
@@ -44,6 +44,8 @@ export interface AgreementLine {
   durationDays: number;
   /** Booked tier rate per day (LAK). */
   pricePerDay: number;
+  /** Rental capped at this % of the item's value (shared rentalForLine) — shown under the rental. */
+  rentalCapPct?: number | null;
   /** Before coupon (LAK). */
   subtotal: number;
   /** Coupon / promo on this line (LAK), 0 when none. */

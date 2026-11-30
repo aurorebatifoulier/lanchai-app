@@ -26,12 +26,12 @@ import {
 } from '@/lib/firestore';
 import type { Product } from '@/lib/mockData';
 import { useShopInfo, getShopTimeSlots } from '@/lib/shop';
-import { useExchangeRate, useVatPercent } from '@/lib/exchangeRate';
+import { useExchangeRate, useVatPercent, useRentalCapPct } from '@/lib/exchangeRate';
 import { useLoyaltyConfig, depositPercentFor, isLoyaltyExcluded, TIER_LABELS } from '@/lib/loyalty';
 import { useMyLoyalty } from '@/lib/loyaltyUi';
 import { useLinkedReturnTime } from '@/hooks/useLinkedReturnTime';
 import { getAvailableStock, effectiveStock } from '@/utils/availability';
-import { getEffectiveRate, getMinPrice } from '@/utils/pricing';
+import { getEffectiveRate, getMinPrice, rentalForLine, rentalCapNote } from '@/utils/pricing';
 import { getAvailableTimeSlots } from '@/utils/timeSlots';
 import { toLak, splitHtVat } from '@/utils/currency';
 import { getProductAccessState } from '@/utils/productAccess';
@@ -66,6 +66,7 @@ export default function BookingNewScreen() {
   const timeSlots = useMemo(() => getShopTimeSlots(shop), [shop]);
   const exchangeRate = useExchangeRate();
   const vatPercent = useVatPercent();
+  const capPct = useRentalCapPct();
   const loyaltyConfig = useLoyaltyConfig();
   const bookingHold = useBookingHold();
   const { identity } = useMyIdentity();
@@ -128,8 +129,12 @@ export default function BookingNewScreen() {
   const returnValid = !!pickupAt && !!returnAt && returnAt > pickupAt;
   const days = pickupAt && returnAt && returnValid ? Math.max(1, Math.ceil((returnAt.getTime() - pickupAt.getTime()) / 86_400_000)) : 0;
   const rateUsd = product && days > 0 ? getEffectiveRate(product, days) : null;
-  const rateLak = rateUsd != null && exchangeRate != null ? toLak(rateUsd, exchangeRate) : null;
-  const subtotal = rateLak != null ? rateLak * days * quantity : 0;
+  // The server's formula (shared rentalForLine): rounded-up daily rate, rental cap.
+  const rental = product && days > 0 && exchangeRate != null
+    ? rentalForLine({ product, days, quantity, exchangeRate, capPct })
+    : null;
+  const rateLak = rental?.pricePerDay ?? null;
+  const subtotal = rental?.subtotal ?? 0;
 
   // "Keep it {n} days and save {x}% per day." — next cheaper tier within 2 extra days.
   const tierHint = useMemo(() => {
@@ -290,7 +295,7 @@ export default function BookingNewScreen() {
 
         {days > 0 && rateLak != null && (
           <TotalCard
-            lines={[{ label: c.dayLine(days, rateLak.toLocaleString('en-US'), quantity), value: subtotal }]}
+            lines={[{ label: c.dayLine(days, rateLak.toLocaleString('en-US'), quantity), value: subtotal, note: rental?.capped ? rentalCapNote(rental.capPct) : undefined }]}
             discountRows={discountChoice.rows}
             promoField={discountChoice.promoField}
             vat={vat}

@@ -32,6 +32,18 @@ describe('prices are server-computed', () => {
     assert.equal(res.pricePerDay, 1 * RATE);              // MIN_PRICE_PER_DAY_USD, not 0.28 USD
     assert.equal(res.subtotal, 1 * RATE * 3 * 2);
   });
+  test('rental capped at config/pricing.rentalCapPct of the value × quantity, frozen on the booking', async () => {
+    await db().doc('products/kayak').update({ retailPrice: 20 });   // 60% = 12 USD = 240,000 LAK
+    const r = await book(UID.A, [line('kayak', 10, 2)]);
+    const res = (await db().doc(`reservations/${r.reservationIds[0]}`).get()).data()!;
+    assert.equal(res.pricePerDay, 6 * RATE);               // 7–13 day tier, unchanged
+    assert.equal(res.subtotal, 240_000 * 2);               // not 6 × 20,000 × 10 × 2
+    assert.equal(res.rentalCapped, true);
+    assert.equal(res.rentalCapPct, 60);
+    await db().doc('config/pricing').update({ rentalCapPct: 50 });
+    const r2 = await book(UID.B, [line('kayak', 10, 1)]);
+    assert.equal((await db().doc(`reservations/${r2.reservationIds[0]}`).get()).get('subtotal'), 200_000, 'cap % from config');
+  });
   test('resident deposit percentage comes from config, not the client', async () => {
     const r = await book(UID.B, [line('kayak', 1, 1)], { depositPercent: 0 });
     const res = (await db().doc(`reservations/${r.reservationIds[0]}`).get()).data()!;

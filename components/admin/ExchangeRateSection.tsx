@@ -21,6 +21,7 @@ import {
 import { db } from '@/lib/firebase';
 import { COLORS } from '@/constants/Colors';
 import { DEFAULT_VAT_PERCENT, type PricingConfig } from '@/lib/exchangeRate';
+import { rentalCapPctOf, DEFAULT_RENTAL_CAP_PCT } from '@/utils/pricing';
 import { needsRateConfirm, rateChangePct } from '@/utils/rateChange';
 import { ConfirmBox } from '@/components/ConfirmBox';
 
@@ -203,6 +204,12 @@ export default function ExchangeRateSection({ onDirtyChange }: { onDirtyChange?:
   const [thbSaved, setThbSaved] = useState(false);
 
   // VAT % (BtoB HT/VAT display) — independent of exchange rates, same config/pricing doc
+  // Rental cap (config/pricing.rentalCapPct, default DEFAULT_RENTAL_CAP_PCT).
+  const [capInput, setCapInput] = useState('');
+  const [capEditing, setCapEditing] = useState(false);
+  const [capSaving, setCapSaving] = useState(false);
+  const [capSaveError, setCapSaveError] = useState<string | null>(null);
+  const [capSaved, setCapSaved] = useState(false);
   const [vatRateInput, setVatRateInput] = useState('');
   const [vatEditing, setVatEditing] = useState(false);
   const [vatSaving, setVatSaving] = useState(false);
@@ -247,7 +254,8 @@ export default function ExchangeRateSection({ onDirtyChange }: { onDirtyChange?:
   const dirty = !loading && (
     differs(editing || !config?.exchangeRate, rateInput, config?.exchangeRate)
     || differs(thbEditing || config?.thbToLakRate == null, thbRateInput, config?.thbToLakRate)
-    || differs(vatEditing || config?.vatPercent == null, vatRateInput, config?.vatPercent));
+    || differs(vatEditing || config?.vatPercent == null, vatRateInput, config?.vatPercent)
+    || differs(capEditing, capInput, rentalCapPctOf(config)));
   useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
 
   const parsedRate = parseFloat(rateInput);
@@ -371,6 +379,23 @@ export default function ExchangeRateSection({ onDirtyChange }: { onDirtyChange?:
       setVatSaving(false);
     }
   }, [vatRateValid, parsedVatRate]);
+
+  const handleSaveCap = useCallback(async () => {
+    const v = Number(capInput.replace(',', '.'));
+    if (!Number.isFinite(v) || v < 1 || v > 100) { setCapSaveError('Enter a percentage between 1 and 100.'); return; }
+    setCapSaving(true);
+    try {
+      // merge: true — the other rates live on the same config/pricing doc.
+      await setDoc(doc(db, 'config', 'pricing'), { rentalCapPct: v, updatedAt: serverTimestamp() }, { merge: true });
+      setConfig(prev => ({ ...(prev ?? {}), rentalCapPct: v } as PricingConfig));
+      setCapEditing(false);
+      setCapSaved(true);
+    } catch {
+      setCapSaveError('Failed to save. Please try again.');
+    } finally {
+      setCapSaving(false);
+    }
+  }, [capInput]);
 
   const bigPct = bigChange ? rateChangePct(bigChange.from, bigChange.to) : null;
   return (
@@ -496,6 +521,32 @@ export default function ExchangeRateSection({ onDirtyChange }: { onDirtyChange?:
               saveError={thbSaveError}
               saved={thbSaved}
               successMessage="THB rate updated."
+            />
+          </View>
+        )}
+
+        {!loading && (
+          <View style={s.thbSection}>
+            <Text style={s.sectionLabel}>Rental cap</Text>
+            <Text style={s.updatedNote}>
+              A booking line never costs more than this share of the item's replacement value × quantity (before discounts). Applies to new bookings.
+            </Text>
+            <RateEditor
+              displayLabel="Max rental"
+              placeholder={`e.g. ${DEFAULT_RENTAL_CAP_PCT}`}
+              rate={rentalCapPctOf(config)}
+              unit="percent"
+              updatedAt={config?.updatedAt}
+              rateInput={capInput}
+              onChangeRateInput={t => { setCapInput(t); setCapSaveError(null); }}
+              editing={capEditing}
+              onStartEdit={() => { setCapEditing(true); setCapSaved(false); setCapInput(String(rentalCapPctOf(config))); }}
+              onCancelEdit={() => { setCapEditing(false); setCapSaveError(null); }}
+              onSave={handleSaveCap}
+              saving={capSaving}
+              saveError={capSaveError}
+              saved={capSaved}
+              successMessage="Rental cap updated."
             />
           </View>
         )}

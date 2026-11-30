@@ -238,6 +238,9 @@ export interface RentalDoc {
   quantity: number;
   pricePerDay: number;
   subtotal: number;
+  /** The rental was capped at rentalCapPct % of the item's value × quantity (createReservations). */
+  rentalCapped?: boolean;
+  rentalCapPct?: number;
   total: number;    // rental fee only — does NOT include deposit (deposit is tracked separately)
   deposit: number;   // line total = depositPerUnit × quantity (createReservations)
   /** Unit deposit (LAK), frozen by createReservations. Absent on older reservations. */

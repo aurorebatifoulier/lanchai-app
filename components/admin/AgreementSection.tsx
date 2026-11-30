@@ -18,6 +18,7 @@ import {
 } from '@/lib/rentalAgreement';
 import { vteDay, vteReservationLabel } from '@/functions/src/shared/dates';
 import { AGREEMENT_COPY as A, type AgreementData, type AgreementLine } from '@/functions/src/shared/rentalAgreement';
+import { rentalCapNote } from '@/utils/pricing';
 
 // "Rental agreement" — step 4 of the Pick-up (app/admin/pickup.tsx). The client reads the
 // agreement and signs on the full-screen view (or staff photograph the signed paper
@@ -203,7 +204,7 @@ function SignModal({ visible, prepared, onClose, onConfirm }: {
             {d.lines.map(l => (
               <Block key={l.reservationId} title={`${l.productName} ${A.qty(l.quantity)}`} lines={[
                 `${A.from}: ${l.pickupLabel}`, `${A.to}: ${l.returnLabel}`,
-                `${A.rental}: ${A.rentalDays(l.durationDays, l.pricePerDay.toLocaleString('en-US'))} = ${l.subtotal.toLocaleString('en-US')} LAK`,
+                `${A.rental}: ${A.rentalDays(l.durationDays, l.pricePerDay.toLocaleString('en-US'))} = ${l.subtotal.toLocaleString('en-US')} LAK${l.rentalCapPct ? ` (${rentalCapNote(l.rentalCapPct).toLowerCase()})` : ''}`,
                 l.couponDiscount > 0 ? `${l.discountLabel ?? A.coupon}: −${l.couponDiscount.toLocaleString('en-US')} LAK` : null,
                 l.couponDiscount > 0 ? `${A.rentalTotal}: ${l.total.toLocaleString('en-US')} LAK` : null,
                 `${A.deposit}: ${l.deposit.toLocaleString('en-US')} LAK (${A.depositDetail(l.quantity, l.depositPerUnit.toLocaleString('en-US'))})`,

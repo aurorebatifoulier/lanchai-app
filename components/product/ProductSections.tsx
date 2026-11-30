@@ -128,7 +128,7 @@ export function ExpandableText({ text }: { text: string }) {
 
 export interface Tier { label: string; lak: number; discount: number | null }
 
-export function PriceTiers({ tiers, weekLak, vatPct }: { tiers: Tier[]; weekLak: number | null; vatPct: number | null }) {
+export function PriceTiers({ tiers, weekLak, weekCapNote, vatPct }: { tiers: Tier[]; weekLak: number | null; weekCapNote?: string | null; vatPct: number | null }) {
   const p = PRODUCT_COPY.pricing;
   if (tiers.length === 0) {
     return (
@@ -161,6 +161,7 @@ export function PriceTiers({ tiers, weekLak, vatPct }: { tiers: Tier[]; weekLak:
           {p.week}<Text style={s.bold}>{n(weekLak)}</Text>{p.weekUnit}
         </Text>
       )}
+      {weekLak != null && !!weekCapNote && <Text style={[UI.small, { marginTop: 2 }]}>{weekCapNote}</Text>}
       {vatPct != null && <Text style={[UI.small, { marginTop: 4 }]}>{p.vat(vatPct)}</Text>}
     </View>
   );

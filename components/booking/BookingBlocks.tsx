@@ -137,7 +137,8 @@ export function QuantityRow({ quantity, available, onChange }: { quantity: numbe
 export function TotalCard({
   lines, discountRows, promoField, vat, toPay, deposit, depositDetail, pointsSubtotals,
 }: {
-  lines: { label: string; value: number }[];
+  /** `note` = small grey line under it (e.g. "Capped at 60% of the item's value"). */
+  lines: { label: string; value: number; note?: string }[];
   /** Loyalty coupons + wallet codes + a typed code — radio-like, ONE at a time
    *  (lib/discountChoice.ts). The chosen one carries its amount: no extra line. */
   discountRows: DiscountRowUi[];
@@ -156,9 +157,12 @@ export function TotalCard({
       <SectionTitle>{c.total}</SectionTitle>
       <View style={[UI.card, s.total]}>
         {lines.map(l => (
-          <View key={l.label} style={s.line}>
-            <Text style={s.lineLabel}>{l.label}</Text>
-            <Text style={s.lineValue}>{`${n(l.value)} LAK`}</Text>
+          <View key={l.label}>
+            <View style={s.line}>
+              <Text style={s.lineLabel}>{l.label}</Text>
+              <Text style={s.lineValue}>{`${n(l.value)} LAK`}</Text>
+            </View>
+            {!!l.note && <Text style={s.depositDetail}>{l.note}</Text>}
           </View>
         ))}
         {discountRows.map(r => (

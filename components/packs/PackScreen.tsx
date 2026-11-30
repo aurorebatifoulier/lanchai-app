@@ -13,11 +13,10 @@ import { useRequireAccount } from '@/components/auth/GuestGate';
 import { useAuth } from '@/contexts/AuthContext';
 import { addToBag } from '@/lib/bag';
 import { shadeOf, toPack, type CollectionDoc } from '@/lib/collections';
-import { useExchangeRate } from '@/lib/exchangeRate';
+import { useExchangeRate, useRentalCapPct } from '@/lib/exchangeRate';
 import { useLoyaltyConfig, depositPercentFor } from '@/lib/loyalty';
 import type { Product } from '@/lib/mockData';
-import { getEffectiveRate, billableDaysFromDates, depositForLine, fmtReservationLabel } from '@/utils/pricing';
-import { toLak } from '@/utils/currency';
+import { billableDaysFromDates, depositForLine, fmtReservationLabel, rentalForLine } from '@/utils/pricing';
 import { fetchOccupancy, effectiveStock } from '@/utils/availability';
 import { freeForWindow } from '@/lib/exploreWindows';
 import { productThumb } from '@/utils/productImage';
@@ -44,6 +43,7 @@ export default function PackScreen({ pack, products, profile }: {
   const { user } = useAuth();
   const requireAccount = useRequireAccount();
   const exchangeRate = useExchangeRate();
+  const capPct = useRentalCapPct();
   const loyaltyConfig = useLoyaltyConfig();
   const depositPct = depositPercentFor(profile?.customerType as never, profile?.loyaltyTier as never, loyaltyConfig);
   const pct = toPack(pack).discountPct;
@@ -62,14 +62,14 @@ export default function PackScreen({ pack, products, profile }: {
     const p = products.find(x => x.id === it.productId);
     if (!p) return [];
     const days = win ? billableDaysFromDates(win.pickupAt, win.returnAt) : 1;
-    const rate = getEffectiveRate(p, days);
-    const perDay = rate != null && exchangeRate != null ? toLak(rate, exchangeRate) : null;
+    // The server's formula (shared rentalForLine): rounded-up daily rate + rental cap.
+    const rental = exchangeRate != null ? rentalForLine({ product: p, days, quantity: it.qty, exchangeRate, capPct }) : null;
     return [{
-      product: p, qty: it.qty, perDay,
-      subtotal: perDay != null ? perDay * days * it.qty : null,
+      product: p, qty: it.qty, perDay: rental?.pricePerDay ?? null,
+      subtotal: rental?.subtotal ?? null,
       deposit: exchangeRate != null ? depositForLine(p.deposit, exchangeRate, depositPct, it.qty).deposit : null,
     }];
-  }), [pack.items, products, win, exchangeRate, depositPct]);
+  }), [pack.items, products, win, exchangeRate, depositPct, capPct]);
 
   const priced = rows.every(r => r.subtotal != null);
   const total = rows.reduce((s, r) => s + (r.subtotal ?? 0), 0);

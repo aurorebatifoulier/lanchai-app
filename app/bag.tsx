@@ -34,9 +34,8 @@ import {
 import { getRenterProduct, getUserProfile, type UserProfile } from '@/lib/firestore';
 import type { Product } from '@/lib/mockData';
 import { getAvailableStock, effectiveStock, PICKUP_DELAY_MS } from '@/utils/availability';
-import { getEffectiveRate, billableDaysFromDates, depositForLine } from '@/utils/pricing';
-import { useExchangeRate } from '@/lib/exchangeRate';
-import { toLak } from '@/utils/currency';
+import { billableDaysFromDates, depositForLine, rentalForLine, rentalCapNote } from '@/utils/pricing';
+import { useExchangeRate, useRentalCapPct } from '@/lib/exchangeRate';
 import { useLoyaltyConfig, depositPercentFor } from '@/lib/loyalty';
 import { getProductAccessState } from '@/utils/productAccess';
 import { vteDayToken, vteHHMM } from '@/lib/vteTime';
@@ -50,7 +49,7 @@ import { productThumb } from '@/utils/productImage';
 // only 1 left); "+ Add more items" (→ Explore, filtered on the bag's period when every
 // item shares it); "Your total" (rental to pay at pick-up, refundable deposit on its own
 // line — never added together); bottom bar → bag checkout. Same price / deposit rules as
-// the checkout and the server (getEffectiveRate, depositForLine).
+// the checkout and the server (rentalForLine, depositForLine).
 
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -66,6 +65,7 @@ export default function BagScreen() {
   const screen = useScreenInsets();
   const { user } = useAuth();
   const exchangeRate = useExchangeRate();
+  const capPct = useRentalCapPct();
   const loyaltyConfig = useLoyaltyConfig();
   const bookingHold = useBookingHold();
   const b = BAG_COPY;
@@ -147,14 +147,15 @@ export default function BagScreen() {
   // ── Derived ───────────────────────────────────────────────────────────────
   const depositPct = depositPercentFor(profile?.customerType, profile?.loyaltyTier, loyaltyConfig);
 
-  /** Rental (LAK) of one item on its dates, or null (no dates / no rate / no price). */
-  const rentalOf = useCallback((item: BagItem): number | null => {
+  /** Rental (LAK) of one item on its dates — the server's formula (shared rentalForLine:
+   *  rounded-up daily rate + rental cap) — or null (no dates / no rate / no price). */
+  const rentalLineOf = useCallback((item: BagItem) => {
     const product = productMap[item.productId];
     if (!product || !item.pickupAt || !item.returnAt || exchangeRate == null) return null;
     const days = billableDaysFromDates(item.pickupAt.toDate(), item.returnAt.toDate());
-    const rate = getEffectiveRate(product, days);
-    return rate == null ? null : toLak(rate, exchangeRate) * days * item.quantity;
-  }, [productMap, exchangeRate]);
+    return rentalForLine({ product, days, quantity: item.quantity, exchangeRate, capPct });
+  }, [productMap, exchangeRate, capPct]);
+  const rentalOf = useCallback((item: BagItem): number | null => rentalLineOf(item)?.subtotal ?? null, [rentalLineOf]);
 
   // Pick-up too soon or already past (dates set days ago): can't be booked as is.
   const pastOf = useCallback((item: BagItem) =>
@@ -334,6 +335,7 @@ export default function BagScreen() {
               conflict={conflictOf(item)}
               past={pastOf(item)}
               rental={rentalOf(item)}
+              capNote={(() => { const l = rentalLineOf(item); return l?.capped ? rentalCapNote(l.capPct) : null; })()}
               userTier={profile?.loyaltyTier ?? null}
               removing={removingId === item.id}
               error={itemErrors[item.id] ?? null}
@@ -416,7 +418,7 @@ export default function BagScreen() {
 // ── Item card ─────────────────────────────────────────────────────────────────
 
 function ItemCard({
-  item, product, avail, conflict, past, rental, userTier, removing, error,
+  item, product, avail, conflict, past, rental, capNote, userTier, removing, error,
   onOpen, onEditDates, onAskRemove, onCancelRemove, onRemove, onQuantity,
 }: {
   item: BagItem;
@@ -426,6 +428,8 @@ function ItemCard({
   /** Pick-up already past / too soon — change the dates. */
   past: boolean;
   rental: number | null;
+  /** "Capped at 60% of the item's value" when the rental cap applies. */
+  capNote?: string | null;
   userTier: UserProfile['loyaltyTier'] | null;
   removing: boolean;
   /** A bag write for this item failed. */
@@ -507,6 +511,7 @@ function ItemCard({
         </PressScale>
         {rental != null && !conflict && <Text style={s.amount}>{`${n(rental)} LAK`}</Text>}
       </View>
+      {!!capNote && rental != null && !conflict && <Text style={s.capNote}>{capNote}</Text>}
       {signal != null && <Text style={s.signal}>{signal}</Text>}
       {!!error && <Text style={[UI.errorText, { marginTop: 8 }]}>{error}</Text>}
     </View>
@@ -550,6 +555,7 @@ const s = StyleSheet.create({
   qtyBtnOff: { borderColor: SHADES.border },
   qtyNum: { fontSize: 15, fontWeight: '600', color: SHADES.carbon, minWidth: 30, textAlign: 'center' },
   amount: { marginLeft: 'auto', fontSize: 15, fontWeight: '700', color: SHADES.carbon },
+  capNote: { fontSize: 12, color: SHADES.carbonMuted, textAlign: 'right', marginTop: 4 },
   signal: { fontSize: 13.5, fontWeight: '500', color: SHADES.amberDeep, marginTop: 10 },
   signalLink: { fontWeight: '700', textDecorationLine: 'underline' },
 

@@ -20,12 +20,12 @@ import { ProductThumb } from '@/components/home/ProductThumb';
 import { useAuth } from '@/contexts/AuthContext';
 import { addToBag } from '@/lib/bag';
 import { useShopInfo, getShopTimeSlots } from '@/lib/shop';
-import { useExchangeRate } from '@/lib/exchangeRate';
+import { useExchangeRate, useRentalCapPct } from '@/lib/exchangeRate';
 import { weekendWindow } from '@/lib/homeData';
 import type { Product } from '@/lib/mockData';
 import { fetchOccupancy, computeAvailableUnits, effectiveStock, nextAvailableDay, type OccupancyRecord } from '@/utils/availability';
 import { getAvailableTimeSlots } from '@/utils/timeSlots';
-import { getEffectiveRate, billableDaysFromDates, depositForLine } from '@/utils/pricing';
+import { billableDaysFromDates, depositForLine, rentalForLine, rentalCapNote } from '@/utils/pricing';
 import { toLak } from '@/utils/currency';
 import { useRequireAccount } from '@/components/auth/GuestGate';
 import { atVteSlot, vteDayToken, vteHHMM, vteToday, addDays, sameDayToken } from '@/lib/vteTime';
@@ -37,7 +37,7 @@ import VteTimeNote from '@/components/VteTimeNote';
 // 1 day) / pick dates (DateRangeCalendar; first slot, return at the same time), then
 // Pick-up | Return time cells (booking slot rules, linked return time) and a quantity
 // row (max = units free on those exact dates/times). Price = the booking rule (24h blocks
-// × getEffectiveRate × quantity), deposit = depositForLine (per unit). Availability = the
+// rentalForLine: rounded-up rate × days × quantity, rental cap), deposit = depositForLine (per unit). Availability = the
 // booking rule on this product's occupancy. Adds a dated bag item with that quantity;
 // holds, ID and all server checks still run at checkout.
 
@@ -132,6 +132,7 @@ function QuickAddSheet({ product, startOnPick, presetRange, presetWindow, onClos
   const shop = useShopInfo();
   const slots = useMemo(() => getShopTimeSlots(shop), [shop]);
   const rate = useExchangeRate();
+  const capPct = useRentalCapPct();
   const loyaltyConfig = useLoyaltyConfig();
   const loyalty = useMyLoyalty();
   const profile = loyalty.profile as { customerType?: string; loyaltyTier?: string } | null;
@@ -213,8 +214,9 @@ function QuickAddSheet({ product, startOnPick, presetRange, presetWindow, onClos
   const quantity = units > 0 ? Math.min(qty, units) : qty;
   const selFree = units >= 1;
   const days = sel ? billableDaysFromDates(sel.pickupAt, sel.returnAt) : 0;
-  const perDayUsd = sel ? getEffectiveRate(product, days) : null;
-  const total = perDayUsd != null && rate != null ? toLak(perDayUsd, rate) * days * quantity : null;
+  // The server's formula (shared rentalForLine): rounded-up daily rate + rental cap.
+  const rental = sel && rate != null ? rentalForLine({ product, days, quantity, exchangeRate: rate, capPct }) : null;
+  const total = rental?.subtotal ?? null;
   const priceDay = rate != null && product.pricePerDay > 0 ? toLak(product.pricePerDay, rate) : null;
   const deposit = rate != null
     ? depositForLine(product.deposit, rate, depositPercentFor(profile?.customerType, profile?.loyaltyTier, loyaltyConfig), quantity)
@@ -330,6 +332,7 @@ function QuickAddSheet({ product, startOnPick, presetRange, presetWindow, onClos
                     <Text style={s.totalLabel}>{q.days(days)}</Text>
                     <Text style={s.totalValue}>{total != null ? `${total.toLocaleString('en-US')} LAK` : '—'}</Text>
                   </View>
+                  {rental?.capped && <Text style={s.depositDetail}>{rentalCapNote(rental.capPct)}</Text>}
                   {deposit != null && (
                     <View style={s.line}>
                       <Text style={s.lineLabel}>{q.deposit}</Text>
