@@ -193,7 +193,6 @@ export default function AdminProductFormScreen() {
   const [basicInfo,     setBasicInfo]     = useState<{ label: string; value: string }[]>([]);
   const [techSpecs,     setTechSpecs]     = useState<{ label: string; value: string }[]>([]);
   const [goodToKnow,    setGoodToKnow]    = useState<string[]>([]);
-  const [usageExamples, setUsageExamples] = useState<string[]>([]);
 
   // ── UI state ───────────────────────────────────────────────────────────────
   const [isLoading,      setIsLoading]      = useState(isEdit);
@@ -247,8 +246,7 @@ export default function AdminProductFormScreen() {
         setBasicInfo(d.basicInfo ?? []);
         setTechSpecs(d.techSpecs ?? []);
         setGoodToKnow(d.goodToKnow ?? []);
-        setUsageExamples(d.usageExamples ?? []);
-        if (d.perfectFor?.length || d.keyFeatures?.length || d.whatsIncluded?.length || d.basicInfo?.length || d.techSpecs?.length || d.goodToKnow?.length || d.usageExamples?.length) {
+        if (d.perfectFor?.length || d.keyFeatures?.length || d.whatsIncluded?.length || d.basicInfo?.length || d.techSpecs?.length || d.goodToKnow?.length) {
           setDetailsOpen(true);
         }
         const existingImages: string[] = Array.isArray(d.images) ? d.images : [];
@@ -498,7 +496,6 @@ export default function AdminProductFormScreen() {
         basicInfo:     basicInfo.filter(r => r.label.trim() && r.value.trim()),
         techSpecs:     techSpecs.filter(r => r.label.trim() && r.value.trim()),
         goodToKnow:    goodToKnow.filter(s => s.trim()),
-        usageExamples: usageExamples.filter(s => s.trim()),
         updatedAt: serverTimestamp(),
       };
       // Home / Explore read products through a short cache — drop it so this edit
@@ -538,7 +535,7 @@ export default function AdminProductFormScreen() {
     uploadItems,
     isPremium, showInPopular, showInNew,
     accessMode, minTierRequired, earlyAccessUntil,
-    perfectFor, keyFeatures, whatsIncluded, basicInfo, techSpecs, goodToKnow, usageExamples,
+    perfectFor, keyFeatures, whatsIncluded, basicInfo, techSpecs, goodToKnow,
     keywords,
   ]);
 
@@ -1008,8 +1005,7 @@ export default function AdminProductFormScreen() {
               whatsIncluded.some(s => s.trim()) ||
               basicInfo.some(r => r.label.trim() && r.value.trim()) ||
               techSpecs.some(r => r.label.trim() && r.value.trim()) ||
-              goodToKnow.some(s => s.trim()) ||
-              usageExamples.some(s => s.trim());
+              goodToKnow.some(s => s.trim());
             const ICON_PRESET = ['zap','battery','maximize-2','feather','shield','droplet','clock','users','package','award','book','tool'] as const;
             return (
               <>
@@ -1197,29 +1193,6 @@ export default function AdminProductFormScreen() {
                       </View>
                     ))}
                     <TouchableOpacity style={f.addRowBtn} onPress={() => setGoodToKnow(prev => [...prev, ''])} activeOpacity={0.75}>
-                      <Feather name="plus" size={14} color={COLORS.carbon} />
-                      <Text style={f.addRowBtnText}>Add item</Text>
-                    </TouchableOpacity>
-
-                    {/* Usage examples */}
-                    <Text style={[f.detailsSub, { marginTop: 18 }]}>Usage examples</Text>
-                    {usageExamples.map((item, i) => (
-                      <View key={i} style={f.listRow}>
-                        <TextInput
-                          style={[f.input, f.listInput]}
-                          value={item}
-                          onChangeText={v => setUsageExamples(prev => prev.map((s, j) => j === i ? v : s))}
-                          placeholder="e.g. Beach camping trip"
-                          placeholderTextColor={COLORS.fg3}
-                          autoCapitalize="sentences"
-                          returnKeyType="next"
-                        />
-                        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Remove" onPress={() => setUsageExamples(prev => prev.filter((_, j) => j !== i))} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                          <Feather name="x" size={16} color={COLORS.fg3} />
-                        </TouchableOpacity>
-                      </View>
-                    ))}
-                    <TouchableOpacity style={f.addRowBtn} onPress={() => setUsageExamples(prev => [...prev, ''])} activeOpacity={0.75}>
                       <Feather name="plus" size={14} color={COLORS.carbon} />
                       <Text style={f.addRowBtnText}>Add item</Text>
                     </TouchableOpacity>

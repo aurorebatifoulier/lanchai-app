@@ -102,9 +102,9 @@ test('dry run: only sheet + photo products, skipped listed, nothing written', as
   assert.equal((await db().collection('products').get()).size, 0);
 });
 
-test('run creates drafts with 4:5 photos; a re-run updates without duplicating', async () => {
+test('run creates drafts with 4:5 photos; a re-run never overwrites, only fills empty fields', async () => {
   const res = await runImport(await planImport(DIR, { withFirestore: true }));
-  assert.deepEqual([res.created, res.updated, res.photos], [2, 0, 3]);
+  assert.deepEqual([res.created, res.filled, res.unchanged, res.photos], [2, 0, 0, 3]);
   const g = (await db().doc('products/loc-gam-001').get()).data()!;
   assert.equal(g.status, 'draft');
   assert.equal(g.stockLeft, 1);
@@ -119,18 +119,26 @@ test('run creates drafts with 4:5 photos; a re-run updates without duplicating',
   const [first] = await sharp(full).raw().toBuffer({ resolveWithObject: true }).then((r: { data: Buffer }) => [r.data]);
   assert.ok(first[1] > 200 && first[0] < 50, 'the plain-name (green) photo comes first');
 
-  // The owner publishes it and fixes the stock; a re-run must keep both.
-  await db().doc('products/loc-gam-001').update({ status: 'published', stockLeft: 3 });
-  const again = await runImport(await planImport(DIR, { withFirestore: true }));
-  assert.deepEqual([again.created, again.updated, again.photos], [0, 2, 0], 'unchanged photos not re-uploaded');
+  // The owner edits the products in the admin; a re-run must never overwrite them —
+  // it only fills perfectFor / keyFeatures while they are empty.
+  await db().doc('products/loc-gam-001').update({
+    status: 'published', stockLeft: 3, name: 'My game', pricePerDay: 9, perfectFor: ['Mine'], keyFeatures: [{ icon: 'users', text: 'Mine' }],
+  });
+  await png(path.join(DIR, 'PHOTOS 2', 'OUTDOOR', 'LOC-OUT-001 - Duvet', 'PHOTOS APP', 'duo.png'), '#123456', 400, 300); // changed photo
+  const plan2 = await planImport(DIR, { withFirestore: true });
+  for (const p of plan2.products) Object.assign(p.data, { perfectFor: ['Guests staying over'], keyFeatures: [{ icon: 'package', text: 'Duvet included' }], name: 'Import name', pricePerDay: 1 });
+  const again = await runImport(plan2);
+  assert.deepEqual([again.created, again.filled, again.unchanged, again.photos], [0, 1, 1, 0]);
   const g2 = (await db().doc('products/loc-gam-001').get()).data()!;
-  assert.equal(g2.status, 'published');
-  assert.equal(g2.stockLeft, 3);
+  assert.deepEqual([g2.status, g2.stockLeft, g2.name, g2.pricePerDay, g2.perfectFor], ['published', 3, 'My game', 9, ['Mine']], 'admin edits kept');
   assert.deepEqual(g2.images, g.images);
+  const duo = (await db().doc('products/loc-hom-001-out-001').get()).data()!;
+  assert.deepEqual(duo.perfectFor, ['Guests staying over']);
+  assert.deepEqual(duo.keyFeatures, [{ icon: 'package', text: 'Duvet included' }]);
+  assert.equal(duo.name, 'Duo set', 'only the empty fields were written');
+  assert.notEqual(duo.pricePerDay, 1);
+  assert.equal(duo.usageExamples, undefined, 'never written');
   assert.equal((await db().collection('products').get()).size, 2);
-
-  // A changed photo → replaced.
-  await png(path.join(DIR, 'PHOTOS 2', 'OUTDOOR', 'LOC-OUT-001 - Duvet', 'PHOTOS APP', 'duo.png'), '#123456', 400, 300);
-  const third = await runImport(await planImport(DIR, { withFirestore: true }));
-  assert.equal(third.photos, 1);
+  const third = await runImport(plan2);
+  assert.deepEqual([third.filled, third.unchanged], [0, 2], 'filled once');
 });

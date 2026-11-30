@@ -43,7 +43,6 @@ export interface Product {
   basicInfo?:     { label: string; value: string }[];
   techSpecs?:     { label: string; value: string }[];
   goodToKnow?:    string[];
-  usageExamples?: string[];
   iconName: string;
   iconSet: 'Feather' | 'MaterialCommunityIcons' | 'Ionicons';
   /** Legacy per-product colour — no longer read or written (old docs may still carry it). */

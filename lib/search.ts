@@ -36,7 +36,6 @@ export interface SearchableProduct {
   description?: string;
   keywords?: string[];
   perfectFor?: string[];
-  usageExamples?: string[];
   rentalCount?: number;
   bookingsCount?: number;
 }
@@ -129,7 +128,7 @@ export function buildSearchIndex<P extends SearchableProduct>(products: P[], ctx
         field(FIELD.category, clientCategoriesOf(p).map(id => catName.get(id) ?? categoryLabel(id))),
         field(FIELD.collection, colTitles.get(p.id) ?? []),
         field(FIELD.categoryTerms, clientCategoriesOf(p).flatMap(id => categoryConfig(id)?.keywords ?? [])),
-        field(FIELD.description, [p.shortDesc, p.description, ...(p.perfectFor ?? []), ...(p.usageExamples ?? [])]),
+        field(FIELD.description, [p.shortDesc, p.description, ...(p.perfectFor ?? [])]),
       ].filter(f => f.tokens.length > 0),
     })),
     groups: ctx.groups.map(g => ({ phrases: [...new Set(g.terms.map(phraseOf).filter(Boolean))] })),

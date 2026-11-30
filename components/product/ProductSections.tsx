@@ -193,7 +193,6 @@ export function DetailsCard({ product }: { product: Product }) {
     { key: 'basic', label: d.basicInfo, icon: 'information-outline', kind: 'kv', items: product.basicInfo ?? [] },
     { key: 'tech', label: d.techSpecs, icon: 'ruler', kind: 'kv', items: product.techSpecs ?? [] },
     { key: 'good', label: d.goodToKnow, icon: 'lightbulb-outline', kind: 'list', items: product.goodToKnow ?? [] },
-    { key: 'usage', label: d.usageExamples, icon: 'play-outline', kind: 'list', items: product.usageExamples ?? [] },
   ] as DetailRow[]).filter(r => r.items.length > 0);
   const [open, setOpen] = useState<string | null>(null);
   if (rows.length === 0) return null;

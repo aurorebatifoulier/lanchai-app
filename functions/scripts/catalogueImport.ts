@@ -3,14 +3,14 @@
 // sheet per product (copied in several folders for bundles), "PHOTOS APP" PNGs per LOC
 // folder, and the xlsx PARC_LOCATION (prices / deposit / replacement value, USD).
 // Imports ONLY the sheets that have at least one photo, as DRAFT products, keyed by their
-// LOC id(s): doc id `loc-too-001`, `loc-hom-003-out-001-out-002`… — re-running updates
-// the catalogue fields of the same docs (never status, stock, counters or access) and
-// re-uploads photos only when they changed (SHA-256).
+// LOC id(s): doc id `loc-too-001`, `loc-hom-003-out-001-out-002`… — a product that already
+// exists is NEVER overwritten (the admin may have edited anything): a re-run only fills
+// FILL_IF_EMPTY fields (perfectFor, keyFeatures) that are still empty on it.
 // Money stays in USD exactly as in the xlsx (rounded to the cent) — Product prices are USD —
 // except that a tier below MIN_PRICE_PER_DAY_USD (1 USD) is raised to it ("raised to minimum").
 // deposit = the TOURIST (100 %) column; the resident deposit is computed by the app
 // (depositPercentFor + config/loyalty.depositPercentByType).
-// Renter copy (name, shortDesc, description, goodToKnow, keywords) comes from
+// Renter copy (name, shortDesc, description, perfectFor, keyFeatures, goodToKnow, keywords) comes from
 // ./catalogueCopy.ts, written by hand from each sheet.
 // The pure parsers are exported for tests/unit/catalogueImport.test.ts.
 import * as admin from 'firebase-admin';
@@ -314,8 +314,13 @@ export interface PlannedProduct {
   photos: PhotoFile[];
   issues: string[];
   exists: boolean;
-  photosChanged: boolean;
+  /** Existing product: the FILL_IF_EMPTY fields still empty on it (filled by a re-run). */
+  fill: string[];
 }
+
+/** The only fields a re-run writes on an EXISTING product — and only while they're empty. */
+export const FILL_IF_EMPTY = ['perfectFor', 'keyFeatures'] as const;
+const isEmpty = (v: unknown) => !Array.isArray(v) || v.length === 0;
 
 /** Sums each money field of a bundle's rows (each tier, deposits, replacement). */
 export function sumRows(rows: ParcRow[]): Pick<ParcRow, 'tiers' | 'depositResident' | 'depositTourist' | 'replacement'> {
@@ -388,6 +393,8 @@ export function buildProduct(sheet: Sheet, ids: string[], rows: ParcRow[], allRo
       ...(sheet.brand ? [{ label: 'Brand', value: sheet.brand }] : []),
       ...(sheet.model ? [{ label: 'Model', value: sheet.model }] : []),
     ],
+    perfectFor: copy?.perfectFor ?? [],
+    keyFeatures: copy?.keyFeatures ?? [],
     goodToKnow: copy?.goodToKnow ?? [...sheet.authorizedUse.slice(0, 3), ...sheet.care.slice(0, 2)],
     keywords: (copy?.keywords ?? autoKeywords(sheet, categories)).map(k => k.toLowerCase().trim()).filter(Boolean).slice(0, 20),
     iconName: main?.icon ?? 'package-variant-closed',
@@ -440,16 +447,15 @@ export async function planImport(dir: string, opts: { withFirestore?: boolean } 
     const { data, issues } = buildProduct(sheet, ids, ids.map(i => byId.get(i)).filter((r): r is ParcRow => !!r), parc, CATALOGUE_COPY[key], photos);
     const id = productIdOf(ids);
     let exists = false;
-    let photosChanged = true;
+    let fill: string[] = [];
     if (db) {
       const snap = await db.collection('products').doc(id).get();
       exists = snap.exists;
-      const prev = snap.get('importPhotoHashes');
-      photosChanged = !(Array.isArray(prev) && prev.join() === photos.map(p => p.hash).join());
+      if (exists) fill = FILL_IF_EMPTY.filter(k => isEmpty(snap.get(k)) && !isEmpty(data[k]));
       const other = (await db.collection('products').where('importKey', '==', key).get()).docs.filter(d => d.id !== id);
       if (other.length) blockers.push(`${key} already imported under another id (${other.map(d => d.id).join(', ')}) — refusing to duplicate.`);
     }
-    products.push({ id, locIds: [...ids].sort(), importKey: key, data, photos, issues, exists, photosChanged });
+    products.push({ id, locIds: [...ids].sort(), importKey: key, data, photos, issues, exists, fill });
   }
   for (const [loc, list] of scan.photos) {
     if (!handled.has(loc)) skipped.push({ ids: [loc], label: byId.get(loc)?.name ?? loc, reason: 'photos but no technical sheet', photos: list.length });
@@ -471,12 +477,12 @@ export async function planImport(dir: string, opts: { withFirestore?: boolean } 
 const csvCell = (v: unknown) => { const s = String(v ?? ''); return /[",\n;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 
 export function reviewCsv(plan: ImportPlan): string {
-  const head = ['LOC ids', 'name', 'categories', 'price 1-2 d', 'price 3-6 d', 'price 7-13 d', 'price 14-29 d', 'price 30+ d', 'deposit (tourist)', 'retail value', 'stock', 'photos', 'whatsIncluded', 'create / update', 'missing / to check'];
+  const head = ['LOC ids', 'name', 'categories', 'price 1-2 d', 'price 3-6 d', 'price 7-13 d', 'price 14-29 d', 'price 30+ d', 'deposit (tourist)', 'retail value', 'stock', 'photos', 'whatsIncluded', 'create / existing', 'missing / to check'];
   const rows = plan.products.map(p => [
     p.locIds.join(' + '), p.data.name, (p.data.categories as string[]).join(' / '),
     p.data.pricePerDay, p.data.price3to6, p.data.price7to13, p.data.price14to29, p.data.price30plus,
     p.data.deposit, p.data.retailPrice, p.data._stock, p.photos.length, (p.data.whatsIncluded as string[]).length,
-    p.exists ? 'update' : 'create', p.issues.join(' · '),
+    p.exists ? (p.fill.length ? `exists — fill ${p.fill.join(', ')}` : 'exists — unchanged') : 'create', p.issues.join(' · '),
   ]);
   const lines = [head, ...rows].map(r => r.map(csvCell).join(','));
   lines.push('', 'SKIPPED', 'LOC ids,item,reason');
@@ -487,7 +493,11 @@ export function reviewCsv(plan: ImportPlan): string {
 export function describeImport(plan: ImportPlan): string {
   const lines = [`TO IMPORT (draft) — ${plan.products.length}`];
   for (const p of plan.products) {
-    lines.push(`  ${p.exists ? 'UPDATE' : 'CREATE'} ${p.id.padEnd(30)} ${String(p.data.name)} · ${p.photos.length} photo(s)${p.exists && !p.photosChanged ? ' (unchanged)' : ''} · ${p.data.pricePerDay} USD/day · deposit ${p.data.deposit} USD`);
+    if (p.exists) {
+      lines.push(`  ${p.fill.length ? 'FILL  ' : 'KEEP  '} ${p.id.padEnd(30)} ${String(p.data.name)} · ${p.fill.length ? `fills the empty ${p.fill.join(', ')}` : 'already in the app — not touched'}`);
+      continue;
+    }
+    lines.push(`  CREATE ${p.id.padEnd(30)} ${String(p.data.name)} · ${p.photos.length} photo(s) · ${p.data.pricePerDay} USD/day · deposit ${p.data.deposit} USD`);
     for (const i of p.issues) lines.push(`      ⚠ ${i}`);
   }
   const groups = new Map<string, Skipped[]>();
@@ -543,59 +553,55 @@ async function uploadJpeg(filePath: string, buf: Buffer): Promise<string> {
 
 // ── Run ──────────────────────────────────────────────────────────────────────────
 
-/** Fields the import owns — re-runs overwrite them; everything else is left as the admin set it. */
+/** Fields written when a product is CREATED (an existing product is never overwritten). */
 const IMPORTED = ['name', 'shortDesc', 'description', 'categories', 'category', 'pricePerDay', 'price3to6', 'price7to13', 'price14to29', 'price30plus',
-  'deposit', 'retailPrice', 'whatsIncluded', 'techSpecs', 'basicInfo', 'goodToKnow', 'keywords', 'iconName', 'iconSet', 'locIds', 'importKey'] as const;
+  'deposit', 'retailPrice', 'perfectFor', 'keyFeatures', 'whatsIncluded', 'techSpecs', 'basicInfo', 'goodToKnow', 'keywords', 'iconName', 'iconSet', 'locIds', 'importKey'] as const;
 
-export async function runImport(plan: ImportPlan, log: (line: string) => void = () => {}): Promise<{ created: number; updated: number; photos: number; warnings: string[] }> {
+export async function runImport(plan: ImportPlan, log: (line: string) => void = () => {}): Promise<{ created: number; filled: number; unchanged: number; photos: number; warnings: string[] }> {
   if (plan.blockers.length) throw new Error(`Not importing — ${plan.blockers.length} blocker(s).`);
   const db = admin.firestore();
   const bucket = admin.storage().bucket();
   const { FieldValue } = admin.firestore;
   let created = 0;
-  let updated = 0;
+  let filled = 0;
+  let unchanged = 0;
   let uploaded = 0;
   const warnings: string[] = [];
   for (const p of plan.products) {
     const ref = db.collection('products').doc(p.id);
     const snap = await ref.get();
-    const fields: Record<string, unknown> = Object.fromEntries(IMPORTED.map(k => [k, p.data[k]]));
-    const prevHashes = snap.get('importPhotoHashes');
-    const hashes = p.photos.map(x => x.hash);
-    if (!(snap.exists && Array.isArray(prevHashes) && prevHashes.join() === hashes.join() && Array.isArray(snap.get('images')))) {
-      // New / changed photos: replace every import-* file of this product.
-      const [old] = await bucket.getFiles({ prefix: `products/${p.id}/import-` });
-      await Promise.all(old.map(f => f.delete({ ignoreNotFound: true })));
-      const images: string[] = [];
-      const thumbs: string[] = [];
-      for (const [i, photo] of p.photos.entries()) {
-        const { full, thumb, cropped } = await processPhoto(readFileSync(photo.file));
-        if (cropped > 0.15) warnings.push(`${p.id}: ${photo.name} cropped ${Math.round(cropped * 100)} % to 4:5`);
-        images.push(await uploadJpeg(`products/${p.id}/import-${i + 1}.jpg`, full));
-        thumbs.push(await uploadJpeg(`products/${p.id}/import-${i + 1}_thumb.jpg`, thumb));
-        uploaded++;
-      }
-      Object.assign(fields, { images, thumbs, imageUrl: images[0] ?? null, importPhotoHashes: hashes });
-    }
-    fields.updatedAt = FieldValue.serverTimestamp();
-    fields.importedAt = FieldValue.serverTimestamp();
     if (snap.exists) {
-      await ref.update(fields);
-      updated++;
-      log(`updated ${p.id} — ${String(p.data.name)}`);
-    } else {
-      await ref.set({
-        ...fields,
-        status: 'draft', available: true, stockLeft: p.data._stock, quantity: p.data._stock,
-        inRepairUnits: 0, lostUnits: 0, pendingSettlementUnits: 0, rentalCount: 0, reviewCount: 0,
-        isPopular: false, isNewThisWeek: false, isMostRented: false, isPremium: false, showInPopular: false, showInNew: false,
-        accessMode: 'public', minTierRequired: null, earlyAccessUntil: null,
-        perfectFor: [], keyFeatures: [], usageExamples: [],
-        createdAt: FieldValue.serverTimestamp(),
-      });
-      created++;
-      log(`created ${p.id} — ${String(p.data.name)} (draft)`);
+      // Never overwrite an existing product: only the FILL_IF_EMPTY fields, re-checked now.
+      const fill = FILL_IF_EMPTY.filter(k => isEmpty(snap.get(k)) && !isEmpty(p.data[k]));
+      if (fill.length === 0) { unchanged++; continue; }
+      await ref.update({ ...Object.fromEntries(fill.map(k => [k, p.data[k]])), updatedAt: FieldValue.serverTimestamp() });
+      filled++;
+      log(`filled ${fill.join(', ')} on ${p.id} — ${String(snap.get('name') ?? p.data.name)}`);
+      continue;
     }
+    const fields: Record<string, unknown> = Object.fromEntries(IMPORTED.map(k => [k, p.data[k]]));
+    const [old] = await bucket.getFiles({ prefix: `products/${p.id}/import-` });
+    await Promise.all(old.map(f => f.delete({ ignoreNotFound: true })));
+    const images: string[] = [];
+    const thumbs: string[] = [];
+    for (const [i, photo] of p.photos.entries()) {
+      const { full, thumb, cropped } = await processPhoto(readFileSync(photo.file));
+      if (cropped > 0.15) warnings.push(`${p.id}: ${photo.name} cropped ${Math.round(cropped * 100)} % to 4:5`);
+      images.push(await uploadJpeg(`products/${p.id}/import-${i + 1}.jpg`, full));
+      thumbs.push(await uploadJpeg(`products/${p.id}/import-${i + 1}_thumb.jpg`, thumb));
+      uploaded++;
+    }
+    await ref.set({
+      ...fields,
+      images, thumbs, imageUrl: images[0] ?? null, importPhotoHashes: p.photos.map(x => x.hash),
+      status: 'draft', available: true, stockLeft: p.data._stock, quantity: p.data._stock,
+      inRepairUnits: 0, lostUnits: 0, pendingSettlementUnits: 0, rentalCount: 0, reviewCount: 0,
+      isPopular: false, isNewThisWeek: false, isMostRented: false, isPremium: false, showInPopular: false, showInNew: false,
+      accessMode: 'public', minTierRequired: null, earlyAccessUntil: null,
+      importedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(), createdAt: FieldValue.serverTimestamp(),
+    });
+    created++;
+    log(`created ${p.id} — ${String(p.data.name)} (draft)`);
   }
-  return { created, updated, photos: uploaded, warnings };
+  return { created, filled, unchanged, photos: uploaded, warnings };
 }

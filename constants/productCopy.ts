@@ -51,7 +51,6 @@ export const PRODUCT_COPY = {
     basicInfo: 'Basic information',
     techSpecs: 'Technical specifications',
     goodToKnow: 'Good to know',
-    usageExamples: 'Usage examples',
   },
 
   how: {

@@ -1725,6 +1725,9 @@ a snapshot indefinitely).
   start with it. Callables are not paused: don't use the app during the reset. Tested on the
   emulators (`functions/test/prelaunchReset.test.ts`). When adding a NEW collection or Storage
   folder, classify it in `prelaunchReset.ts` (else the dry run flags it as unclassified).
+- **`usageExamples` removed (2026-11-30).** No longer on the product page, the admin form,
+  the search index, the `Product` type or the import; old docs may still carry the field — it
+  is simply never read or written (the form uses `updateDoc`, so it isn't deleted either).
 - **Minimum price — 1 USD a day on EVERY tier (2026-11-30).** `MIN_PRICE_PER_DAY_USD`
   (`functions/src/shared/pricing.ts`, re-exported by `utils/pricing.ts`) is the one value.
   `tierProblems()` = the form rule (each FILLED tier ≥ the minimum and ≤ the shorter filled
@@ -1736,7 +1739,7 @@ a snapshot indefinitely).
   No Firestore rule enforces it (the form + the charge floor are enough).
 - **Catalogue import (2026-11-30) — built, NOT run.** One-time owner script: logic
   `functions/scripts/catalogueImport.ts`, renter copy `functions/scripts/catalogueCopy.ts`
-  (name / shortDesc / description / goodToKnow / keywords written by hand per product, keyed
+  (name / shortDesc / description / perfectFor / keyFeatures / goodToKnow / keywords written by hand per product, keyed
   by the sorted LOC ids joined with "+"; optional `whatsIncluded` when the sheet can't be
   split), CLI `functions/scripts/import-catalogue.ts`. Source = the owner's `catalogue/`
   folder (GITIGNORED — sheets, photos, xlsx, review CSV never committed): "PRODUCT TECHNICAL
@@ -1751,9 +1754,11 @@ a snapshot indefinitely).
   (one sheet, several LOC ids) = ONE product, sums of their items, `locIds` = all ids.
   `whatsIncluded` = "{qty} × {item}" (the pick-up checklist format). Doc id from the LOC ids
   (`loc-too-001`, `loc-hom-003-out-001-out-002`) + `locIds` / `importKey`: created as
-  `status: 'draft'` (never published by the script); a re-run updates ONLY the imported
-  fields (never status, stock, counters, access) and re-uploads photos only when their
-  hashes changed (`importPhotoHashes`). Photos: 4:5 centre crop, ≤ 1280 × 1600 JPEG q70 +
+  `status: 'draft'` (never published by the script). An EXISTING product is NEVER
+  overwritten (the admin may have edited anything — name, prices, photos, status, stock):
+  a re-run only fills `FILL_IF_EMPTY` (`perfectFor`, `keyFeatures` from catalogueCopy.ts —
+  3–4 occasions / 3–4 selling points, icons = the admin form's `ICON_PRESET`, checked by
+  `FEATURE_ICONS` in the unit test) while they are still empty. Photos: 4:5 centre crop, ≤ 1280 × 1600 JPEG q70 +
   600 px thumbs (`products/{id}/import-{n}.jpg` / `_thumb.jpg`, token download URLs like
   the app). Run it AFTER the pre-launch reset. Tests: `tests/unit/catalogueImport.test.ts`,
   `functions/test/catalogueImport.test.ts` (generated mini catalogue).

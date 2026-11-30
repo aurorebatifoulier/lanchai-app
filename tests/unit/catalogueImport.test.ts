@@ -1,6 +1,8 @@
 // Catalogue import parsers (functions/scripts/catalogueImport.ts) — synthetic sheets, since
 // the real catalogue/ folder is never committed.
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import assert from 'node:assert/strict';
 import {
   expandLocIds, idsFromFileName, importKeyOf, productIdOf, parseSheetText, parseContentLines,
@@ -141,13 +143,26 @@ test('categories and bundle sums', () => {
 });
 
 test('the hand-written copy exists for every product the folder can import', async () => {
-  const { CATALOGUE_COPY } = await import('../../functions/scripts/catalogueCopy');
+  const { CATALOGUE_COPY, FEATURE_ICONS } = await import('../../functions/scripts/catalogueCopy');
   for (const [key, c] of Object.entries(CATALOGUE_COPY)) {
     assert.match(key, /^LOC-[A-Z]{3}-\d{3}(\+LOC-[A-Z]{3}-\d{3})*$/, key);
     assert.equal(key, importKeyOf(key.split('+')), `${key} must be sorted`);
     assert.ok(c.name && c.shortDesc && c.description && c.goodToKnow.length, key);
     assert.ok(c.keywords.length <= 20 && c.keywords.every(k => k === k.toLowerCase()), `${key} keywords`);
     for (const l of c.whatsIncluded ?? []) assert.match(l, /^\d+ × \S/, `${key}: ${l}`);
+    assert.ok(c.perfectFor.length >= 3 && c.perfectFor.length <= 4, `${key} perfectFor: 3–4`);
+    assert.ok(c.keyFeatures.length >= 3 && c.keyFeatures.length <= 4, `${key} keyFeatures: 3–4 (the form keeps 4)`);
+    for (const f of c.keyFeatures) assert.ok((FEATURE_ICONS as readonly string[]).includes(f.icon) && f.text.length <= 40, `${key}: ${f.icon} ${f.text}`);
+  }
+  // The icons are the admin form's preset, so the picker shows them selected.
+  const form = readFileSync(path.resolve(__dirname, '../../app/admin/product-form.tsx'), 'utf8');
+  const preset = /const ICON_PRESET = \[([^\]]+)\]/.exec(form)![1].match(/'([^']+)'/g)!.map(x => x.slice(1, -1));
+  assert.deepEqual([...FEATURE_ICONS], preset);
+});
+
+test('usageExamples is gone from the app (existing data is simply never read)', () => {
+  for (const f of ['app/admin/product-form.tsx', 'components/product/ProductSections.tsx', 'lib/mockData.ts', 'lib/search.ts', 'constants/productCopy.ts', 'functions/scripts/catalogueImport.ts']) {
+    assert.doesNotMatch(readFileSync(path.resolve(__dirname, '../..', f), 'utf8'), /usageExamples/, f);
   }
 });
 

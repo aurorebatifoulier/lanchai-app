@@ -1,13 +1,15 @@
 // Catalogue import (logic: ./catalogueImport.ts, renter copy: ./catalogueCopy.ts) — owner only.
 //   cd functions
 //   npm run import:catalogue                  → DRY RUN: reads ../catalogue (sheets, photos,
-//                                               xlsx), lists what would be created / updated and
+//                                               xlsx), lists what would be created / filled and
 //                                               what is skipped, writes catalogue/import-review.csv
-//   npm run import:catalogue -- --run         → asks you to TYPE the project id, then creates /
-//                                               updates the products as DRAFTS + uploads photos
+//   npm run import:catalogue -- --run         → asks you to TYPE the project id, then creates
+//                                               the NEW products as DRAFTS + uploads photos; on
+//                                               existing ones only fills an empty perfectFor /
+//                                               keyFeatures (never overwrites an admin edit)
 //   --dir=<folder>   another catalogue folder · --project=<id> · --bucket=<name>
-// Re-running is safe: same doc ids (from the LOC ids), only the imported fields change,
-// photos re-uploaded only when they changed. Never publishes anything.
+// Re-running is safe: same doc ids (from the LOC ids); an existing product is never
+// overwritten. Never publishes anything.
 // Credentials: your own Google account (`gcloud auth application-default login`).
 import * as admin from 'firebase-admin';
 import { createInterface } from 'node:readline/promises';
@@ -52,13 +54,13 @@ async function main() {
   if (plan.blockers.length) throw new Error(`Not importing — ${plan.blockers.length} blocker(s) above.`);
   if (!process.stdin.isTTY || process.env.CI) throw new Error('Run it yourself in a terminal.');
   const rl = createInterface({ input: process.stdin, output: process.stdout });
-  const typed = (await rl.question(`This creates / updates ${plan.products.length} DRAFT products and uploads their photos. Type the project id "${project}" to continue: `)).trim();
+  const typed = (await rl.question(`This creates ${plan.products.filter(p => !p.exists).length} DRAFT product(s) with their photos and fills empty fields on ${plan.products.filter(p => p.exists && p.fill.length).length}. Type the project id "${project}" to continue: `)).trim();
   rl.close();
   if (typed !== project) { console.log('Cancelled — nothing was written.'); return; }
 
   const res = await runImport(plan, line => console.log(`• ${line}`));
   for (const w of res.warnings) console.log(`  ⚠ ${w}`);
-  console.log(`\n✓ ${res.created} created, ${res.updated} updated, ${res.photos} photos uploaded — all drafts. Check them in Admin → Products before publishing.`);
+  console.log(`\n✓ ${res.created} created (drafts), ${res.filled} filled, ${res.unchanged} unchanged, ${res.photos} photos uploaded. Check them in Admin → Products before publishing.`);
 }
 
 main().catch(err => { console.error(`\n✗ ${(err as Error).message}`); process.exit(1); });
