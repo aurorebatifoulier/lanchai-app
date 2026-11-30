@@ -69,6 +69,7 @@ import { useResidentPromo } from '@/lib/residency';
 import { useMyLoyalty, useAveragePointsPerRental, loyaltyCardSubline } from '@/lib/loyaltyUi';
 import { AccountBanners } from '@/components/auth/AccountBanners';
 import { vteDayToken } from '@/lib/vteTime';
+import { useSessionSeed } from '@/lib/sessionSeed';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const H_PAD = 16;
@@ -128,7 +129,9 @@ export default function ExploreScreen() {
 
   // Filters
   const [activeCategory, setActiveCategory] = useState('all');
-  const [sort, setSort]                     = useState<SortOption>('popular');
+  // Default = 'recommended': the session rotation (lib/sessionSeed + utils/seededShuffle).
+  const [sort, setSort]                     = useState<SortOption>('recommended');
+  const seed = useSessionSeed();
 
   // Search
   const [searchQuery, setSearchQuery] = useState('');
@@ -211,7 +214,7 @@ export default function ExploreScreen() {
     appliedToken.current = token;
     if (!EXPLORE_CATEGORIES.some(c => c.id === id)) return;
     setActiveCategory(id);
-    setSort('popular');
+    setSort('recommended');
     setSearchQuery('');
     setQuick(NO_QUICK);
     setUnderOverrideLak(null);
@@ -367,8 +370,9 @@ export default function ExploreScreen() {
     }
     return ids;
   }, [allProducts, occupancy, period]);
-  // Search (lib/search.ts, debounced): relevance order by default ("Popular" = the
-  // default sort); an explicit other sort (price, newest) is respected.
+  // Default order = the session rotation ("Recommended": available first, then the seeded
+  // shuffle). Search (lib/search.ts, debounced): relevance order while the sort is the
+  // default; an explicit sort (Popular, price, newest) is respected.
   const search = useProductSearch(allProducts, searchQuery);
   const filteredProducts = useMemo(() => {
     const matched = filterProducts(allProducts, { category: activeCategory });
@@ -379,16 +383,16 @@ export default function ExploreScreen() {
       && (!quick.newItems || p.showInNew === true)
       && (!period || periodFreeIds.has(p.id));
     const base = matched.filter(quickOk);
-    if (!search.active) return sortProducts(base, sort);
+    if (!search.active) return sortProducts(base, sort, seed);
     const allowed = new Set(base.map(p => p.id));
     const ranked = search.results.filter(r => allowed.has(r.product.id)).map(r => r.product);
-    return sort === 'popular' ? ranked : sortProducts(ranked, sort);
-  }, [allProducts, activeCategory, sort, exchangeRate, search, quick, nowFreeIds, weekendUnitsById, underLak, period, periodFreeIds]);
-  const bestId = search.active && sort === 'popular' ? bestMatchId(filteredProducts, search.scoreById) : null;
+    return sort === 'recommended' ? ranked : sortProducts(ranked, sort, seed);
+  }, [seed, allProducts, activeCategory, sort, exchangeRate, search, quick, nowFreeIds, weekendUnitsById, underLak, period, periodFreeIds]);
+  const bestId = search.active && sort === 'recommended' ? bestMatchId(filteredProducts, search.scoreById) : null;
 
   const underLabel = underLak.toLocaleString('en-US');
-  const popularLabel = search.active ? EXPLORE_COPY.bestMatchSort : EXPLORE_COPY.sort.popular;
-  const sortLabel = sort === 'popular' ? popularLabel : EXPLORE_COPY.sort[sort];
+  const defaultLabel = search.active ? EXPLORE_COPY.bestMatchSort : EXPLORE_COPY.sort.recommended;
+  const sortLabel = sort === 'recommended' ? defaultLabel : EXPLORE_COPY.sort[sort];
 
   // Surprise card data (real only).
   const [quotes, setQuotes] = useState<ReviewQuote[]>([]);
@@ -657,7 +661,7 @@ export default function ExploreScreen() {
       <SortMenu
         visible={sortVisible}
         value={sort}
-        popularLabel={popularLabel}
+        defaultLabel={defaultLabel}
         onSelect={setSort}
         onClose={() => setSortVisible(false)}
       />

@@ -3,6 +3,7 @@ import type { RentalDoc, LoyaltyTier } from '@/lib/firestore';
 import { computeAvailableUnits, effectiveStock, type OccupancyRecord } from '@/utils/availability';
 import { getProductAccessState } from '@/utils/productAccess';
 import { getMinPrice, displayPrice, dailyEquivalentUsd, rentalModeOf } from '@/utils/pricing';
+import { seededShuffle } from '@/utils/seededShuffle';
 import { toLak } from '@/utils/currency';
 import { vteMonthKey } from '@/functions/src/shared/dates';
 import { atVteSlot, vteDayToken } from '@/lib/vteTime';
@@ -194,9 +195,12 @@ export function freeThisWeekend(
   occupancy: Map<string, OccupancyRecord[]>,
   win: WeekendWindow,
   userTier: LoyaltyTier | null,
-  { candidates = 12, max = 8 }: { candidates?: number; max?: number } = {},
+  { candidates = 12, max = 8, seed }: { candidates?: number; max?: number; seed?: number } = {},
 ): Product[] {
-  return bookableByPopularity(products, userTier)
+  // With a session seed (renter Home): the pool is rotated, so WHICH items show changes per
+  // session; without one (admin preview, tests): most rented first, as before.
+  const pool = bookableByPopularity(products, userTier);
+  return (seed == null ? pool : seededShuffle(pool, seed, p => p.id))
     .filter(p => rentalModeOf(p) !== 'weekly') // a weekend isn't whole weeks
     .slice(0, candidates)
     .filter(p => computeAvailableUnits(occupancy.get(p.id) ?? [], win.pickupAt, win.returnAt, effectiveStock(p)) >= 1)
@@ -207,9 +211,11 @@ export function freeThisWeekend(
 
 /** Products whose price per day (1–2 day tier, floors applied; weekly = week ÷ 7) is ≤ the
  *  threshold in LAK, most popular first. */
-export function budgetPicks(products: Product[], thresholdLak: number, rate: number | null, userTier: LoyaltyTier | null): Product[] {
+export function budgetPicks(products: Product[], thresholdLak: number, rate: number | null, userTier: LoyaltyTier | null, seed?: number): Product[] {
   if (rate == null) return [];
-  return bookableByPopularity(products, userTier)
+  // With a session seed: rotated pool (which items + their order); else most rented first.
+  const pool = bookableByPopularity(products, userTier);
+  return (seed == null ? pool : seededShuffle(pool, seed, p => p.id))
     .filter(p => dailyEquivalentUsd(p) > 0 && toLak(dailyEquivalentUsd(p), rate) <= thresholdLak);
 }
 

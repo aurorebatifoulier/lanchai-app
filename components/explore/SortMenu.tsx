@@ -10,15 +10,16 @@ import { UI } from '@/components/account/ui';
 import { EXPLORE_COPY } from '@/constants/exploreCopy';
 import type { SortOption } from '@/lib/filterConfig';
 
-const OPTIONS: SortOption[] = ['popular', 'price-asc', 'price-desc', 'newest'];
+const OPTIONS: SortOption[] = ['recommended', 'popular', 'price-asc', 'price-desc', 'newest'];
 
 export default function SortMenu({
-  visible, value, popularLabel, onSelect, onClose,
+  visible, value, defaultLabel, onSelect, onClose,
 }: {
   visible: boolean;
   value: SortOption;
   /** "Popular", or "Best match" during a search (relevance order). */
-  popularLabel: string;
+  /** The default ("Recommended", or "Best match" during a search). */
+  defaultLabel: string;
   onSelect: (sort: SortOption) => void;
   onClose: () => void;
 }) {
@@ -38,7 +39,7 @@ export default function SortMenu({
                 accessibilityRole="button"
                 accessibilityState={{ selected }}
               >
-                <Text style={[s.label, selected && s.labelOn]}>{o === 'popular' ? popularLabel : EXPLORE_COPY.sort[o]}</Text>
+                <Text style={[s.label, selected && s.labelOn]}>{o === 'recommended' ? defaultLabel : EXPLORE_COPY.sort[o]}</Text>
                 {selected && <Feather name="check" size={18} color={SHADES.amberText} />}
               </Pressable>
             );

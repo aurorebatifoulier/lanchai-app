@@ -55,6 +55,9 @@ import { getPublishedCollections, getAllCollections, isCollectionActive, isPackV
 import { PACK_COPY } from '@/constants/packCopy';
 import { productThumb } from '@/utils/productImage';
 import { dailyEquivalentUsd, rentalForLine, rentalModeOf } from '@/utils/pricing';
+import { seededShuffle, availableFirst } from '@/utils/seededShuffle';
+import { isAvailableProduct } from '@/utils/productFilters';
+import { useSessionSeed, newSessionSeed } from '@/lib/sessionSeed';
 import { packPrice } from '@/functions/src/shared/packs';
 import WhyRentSection from '@/components/WhyRentSection';
 import HeroCarousel from '@/components/home/HeroCarousel';
@@ -194,6 +197,7 @@ export default function HomeScreen() {
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     clearHomeCache();
+    newSessionSeed(); // a new product rotation (Home rails + Explore "Recommended")
     await Promise.all([
       loadHome(true),
       isAdmin && previewAll ? getAllCollections().then(setAllCollections, () => setAllCollections([])) : null,
@@ -251,7 +255,14 @@ export default function HomeScreen() {
     return listenBagItems(user.uid, items => setBagCount(items.length), () => setBagCount(null));
   }, [user]);
 
-  const newArrivals = useMemo(() => products.filter(p => p.showInNew === true), [products]);
+  // Product rotation (lib/sessionSeed, utils/seededShuffle): one seed per app session, new on
+  // pull-to-refresh. New arrivals: the SAME "New" items, only their order rotates (available
+  // first); Free this weekend / Under X: the pool rotates (which items + order).
+  const seed = useSessionSeed();
+  const newArrivals = useMemo(
+    () => availableFirst(seededShuffle(products.filter(p => p.showInNew === true), seed, p => p.id), isAvailableProduct),
+    [products, seed],
+  );
   const mostRented = useMemo(
     () => [...products].sort((a, b) => (b.rentalCount ?? b.bookingsCount ?? 0) - (a.rentalCount ?? a.bookingsCount ?? 0)).slice(0, 5),
     [products]
@@ -305,12 +316,12 @@ export default function HomeScreen() {
   );
   const weekendFree = useMemo(
     // max 12: every free candidate, so the no-repeat picker has room to choose.
-    () => (weekend && occupancy ? freeThisWeekend(products, occupancy, weekend, userTier ?? null, { max: 12 }) : []),
-    [products, occupancy, weekend, userTier],
+    () => (weekend && occupancy ? freeThisWeekend(products, occupancy, weekend, userTier ?? null, { max: 12, seed }) : []),
+    [products, occupancy, weekend, userTier, seed],
   );
   const budget = useMemo(
-    () => budgetPicks(products, budgetLak, exchangeRate, userTier ?? null),
-    [products, budgetLak, exchangeRate, userTier],
+    () => budgetPicks(products, budgetLak, exchangeRate, userTier ?? null, seed),
+    [products, budgetLak, exchangeRate, userTier, seed],
   );
   const whyRanked = useMemo(
     () => (returning ? [...whyBuyMineRanked(reservations, products, exchangeRate), ...whyBuyCatalogueRanked(products, exchangeRate)]

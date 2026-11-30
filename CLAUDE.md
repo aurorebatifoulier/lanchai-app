@@ -1142,9 +1142,10 @@ a snapshot indefinitely).
   own value when it differs), New — combinable with category, search and the bag "Free
   {dates}" chip. Window chips use `freeForWindow()` (`lib/exploreWindows.ts`, pure,
   `tests/unit/exploreFilters.test.ts`: ≥ 1 unit free for the whole window, booking rule).
-  No price-range / min-rating / Popular chip. The dark amber "Popular ▾" link ("Best
-  match" during a search) opens `<SortMenu>` (sort only: Popular, Price: low to high,
-  Price: high to low, Newest). The list is ONE column of rows
+  No price-range / min-rating / Popular chip. The dark amber "Recommended ▾" link ("Best
+  match" during a search) opens `<SortMenu>` (sort only: Recommended = the session rotation
+  (default), Popular, Price: low to high, Price: high to low, Newest — price sorts on
+  `dailyEquivalentUsd`). The list is ONE column of rows
   (card pairs or full-width surprise cards — keep it that way, numColumns can't host
   full-width items). Surprise cards (`components/explore/SurpriseCards.tsx`): every 8
   products, never in the first 4, never two in a row, none during a search; collection →
@@ -1177,6 +1178,20 @@ a snapshot indefinitely).
     fixed footer above the system bar. `addToBag(uid, product, { pickupAt, returnAt },
     quantity)` (dates optional, quantity default 1). Checkout still runs every check.
 
+- **Product rotation (2026-11-30) — renter Home + Explore only.** `utils/seededShuffle.ts`
+  (pure: `mulberry32`, `hashId` FNV-1a, `seededRank(seed, id)`, `seededShuffle`,
+  `availableFirst`) — each product's place depends ONLY on (seed, id), so filtering,
+  pagination or a new product never moves the others (no jump / duplicate / gap). ONE seed per
+  app session: `lib/sessionSeed.ts` (drawn at module load = every app open, in memory only;
+  `newSessionSeed()` on the Home pull-to-refresh; `useSessionSeed()`). Explore's default sort
+  `recommended` = `sortProducts(…, 'recommended', seed)` (available first —
+  `isAvailableProduct`: manual toggle + effectiveStock, NOT "free today", so occupancy loading
+  never reorders — then the shuffle); any explicit sort wins; search keeps relevance while the
+  sort is the default. Home: New arrivals = the same "New" set, order rotated (available
+  first); Free this weekend / Under X = the POOL is rotated (`seed` option of
+  `freeThisWeekend` / `budgetPicks`; no seed = most rented first, admin preview); Rent again,
+  podium, Why buy, packs, collections and category bubbles unchanged. Admin / staff lists
+  unchanged. Tests: `tests/unit/seededShuffle.test.ts`.
 - **Categories — multi-category products (2026-11-08).** ONE config:
   `functions/src/shared/categories.ts` (`CATEGORY_CONFIG`: id, label, MCI icon, bg / fg
   shade names, funny Explore line, empty title, sticker name, search keywords, admin hint,

@@ -33,7 +33,7 @@ export const EXPLORE_COPY = {
   /** Sort-only menu (the "Popular ▾" link above the grid). */
   sort: {
     title: 'Sort by',
-    popular: 'Popular', 'price-asc': 'Price: low to high', 'price-desc': 'Price: high to low', newest: 'Newest',
+    recommended: 'Recommended', popular: 'Popular', 'price-asc': 'Price: low to high', 'price-desc': 'Price: high to low', newest: 'Newest',
   },
 
   // Card signal line — real data only, first applicable.
