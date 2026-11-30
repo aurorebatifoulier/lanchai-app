@@ -25,6 +25,13 @@ describe('prices are server-computed', () => {
     assert.equal(res.renterId, UID.A);
     assert.match(res.pickupLabel, /· 10:00$/);            // Vientiane time label
   });
+  test('a day rate below the 1 USD minimum in the database is charged 1 USD a day', async () => {
+    await db().doc('products/kayak').update({ pricePerDay: 0.33, price3to6: 0.28, price7to13: 0.24, price14to29: 0.22, price30plus: 0.19 });
+    const r = await book(UID.A, [line('kayak', 3, 2)]);
+    const res = (await db().doc(`reservations/${r.reservationIds[0]}`).get()).data()!;
+    assert.equal(res.pricePerDay, 1 * RATE);              // MIN_PRICE_PER_DAY_USD, not 0.28 USD
+    assert.equal(res.subtotal, 1 * RATE * 3 * 2);
+  });
   test('resident deposit percentage comes from config, not the client', async () => {
     const r = await book(UID.B, [line('kayak', 1, 1)], { depositPercent: 0 });
     const res = (await db().doc(`reservations/${r.reservationIds[0]}`).get()).data()!;

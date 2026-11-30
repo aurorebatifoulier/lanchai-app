@@ -1725,6 +1725,15 @@ a snapshot indefinitely).
   start with it. Callables are not paused: don't use the app during the reset. Tested on the
   emulators (`functions/test/prelaunchReset.test.ts`). When adding a NEW collection or Storage
   folder, classify it in `prelaunchReset.ts` (else the dry run flags it as unclassified).
+- **Minimum price — 1 USD a day on EVERY tier (2026-11-30).** `MIN_PRICE_PER_DAY_USD`
+  (`functions/src/shared/pricing.ts`, re-exported by `utils/pricing.ts`) is the one value.
+  `tierProblems()` = the form rule (each FILLED tier ≥ the minimum and ≤ the shorter filled
+  tiers; an empty tier = use the shorter one; 1–2 days required) — the admin product form
+  shows it inline and can't save. `raiseToMinimum()` = the catalogue import (tier below →
+  1.00, "raised to minimum" in import-review.csv). Safety net: `getEffectiveRate()` /
+  `getMinPrice()` never return less than the minimum, so `priceLine` → `createReservations`
+  (and every preview) never charge below 1 USD a day even with a wrong price in Firestore.
+  No Firestore rule enforces it (the form + the charge floor are enough).
 - **Catalogue import (2026-11-30) — built, NOT run.** One-time owner script: logic
   `functions/scripts/catalogueImport.ts`, renter copy `functions/scripts/catalogueCopy.ts`
   (name / shortDesc / description / goodToKnow / keywords written by hand per product, keyed

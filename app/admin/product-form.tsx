@@ -40,6 +40,7 @@ import { categoriesOf, categoryLabel, isCategoryId, sanitizeCategories } from '@
 import CropScreen from '@/components/CropScreen';
 import { useExchangeRate } from '@/lib/exchangeRate';
 import { formatLak } from '@/utils/currency';
+import { tierProblems, MIN_PRICE_PER_DAY_USD } from '@/utils/pricing';
 import { TIER_ORDER, TIER_LABELS } from '@/lib/loyalty';
 import AdminDateTimePicker from '@/components/AdminDateTimePicker';
 import { ConfirmBox } from '@/components/ConfirmBox';
@@ -277,11 +278,16 @@ export default function AdminProductFormScreen() {
   }, [isEdit, keywordSuggestions]);
 
   // ── Validation ─────────────────────────────────────────────────────────────
+  // Price tiers: minimum MIN_PRICE_PER_DAY_USD a day, never higher than a shorter tier
+  // (shared tierProblems). Shown as soon as a tier is typed, not only on Save.
+  const tierRaw = [pricePerDay, price3to6, price7to13, price14to29, price30plus];
+  const tierErrors = tierProblems(tierRaw.map(parseNum));
+  const tierError = (i: number): string | undefined =>
+    (submitted || tierRaw[i].trim() !== '' ? tierErrors[i] : null) ?? undefined;
   const errors = submitted ? (() => {
     const e: Record<string, string> = {};
     if (!name.trim())              e.name        = 'Name is required.';
     if (categories.length === 0)   e.category    = 'Pick at least one category.';
-    if (parseNum(pricePerDay) <= 0) e.pricePerDay = 'Enter a price greater than 0.';
     if (parseNum(deposit) < 0)     e.deposit     = 'Enter 0 or more.';
     if (parseQty(quantity) < 1)    e.quantity    = 'At least 1 unit required.';
     // Required for new products (used to compute damage/loss charges) — not enforced
@@ -299,7 +305,7 @@ export default function AdminProductFormScreen() {
     !saving &&
     name.trim().length > 0 &&
     categories.length > 0 &&
-    parseNum(pricePerDay) > 0 &&
+    tierErrors.every(e => !e) &&
     parseNum(deposit) >= 0 &&
     parseQty(quantity) >= 1 &&
     (isEdit || parseNum(retailPrice) > 0) &&
@@ -713,11 +719,12 @@ export default function AdminProductFormScreen() {
 
           {/* ── PRICING ───────────────────────────────────────────────── */}
           <SectionLabel title="Pricing (USD)" />
+          <Text style={f.hint}>{`Minimum ${MIN_PRICE_PER_DAY_USD} USD per day for every tier. Longer rentals can't cost more per day than shorter ones; leave a tier empty to use the shorter one.`}</Text>
 
-          <Field label="Base price / day — 1–2 days" required error={errors.pricePerDay}>
+          <Field label="Base price / day — 1–2 days" required error={tierError(0)}>
             <View style={f.numRow}>
               <TextInput
-                style={[f.input, f.numInput, errors.pricePerDay && f.inputErr]}
+                style={[f.input, f.numInput, !!tierError(0) && f.inputErr]}
                 value={pricePerDay}
                 onChangeText={setPricePerDay}
                 placeholder="e.g. 3.50"
@@ -738,11 +745,11 @@ export default function AdminProductFormScreen() {
               ['14–29 days', price14to29, setPrice14to29],
               ['30+ days',   price30plus, setPrice30plus],
             ] as [string, string, React.Dispatch<React.SetStateAction<string>>][]
-          ).map(([lbl, val, setter]) => (
-            <Field key={lbl} label={lbl}>
+          ).map(([lbl, val, setter], i) => (
+            <Field key={lbl} label={lbl} error={tierError(i + 1)}>
               <View style={f.numRow}>
                 <TextInput
-                  style={[f.input, f.numInput]}
+                  style={[f.input, f.numInput, !!tierError(i + 1) && f.inputErr]}
                   value={val}
                   onChangeText={setter}
                   placeholder="0"

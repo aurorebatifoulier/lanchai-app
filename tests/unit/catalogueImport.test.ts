@@ -150,3 +150,15 @@ test('the hand-written copy exists for every product the folder can import', asy
     for (const l of c.whatsIncluded ?? []) assert.match(l, /^\d+ × \S/, `${key}: ${l}`);
   }
 });
+
+test('a tier below 1 USD a day is raised to the minimum and flagged', () => {
+  const r: ParcRow = { id: 'LOC-GAM-061', category: 'GAMES', name: 'Board game EN', model: 'The Mind', tiers: [0.334, 0.28, 0.24, 0.22, 0.19], depositResident: 2.81, depositTourist: 4.01, replacement: 4.01 };
+  const sheet = parseSheetText(SHEET.replace('HOME / OUTDOOR', 'GAMES').replace('LOC-HOM-003 / LOC-OUT-001 / LOC-OUT-002', 'LOC-GAM-061'));
+  const { data, issues } = buildProduct(sheet, ['LOC-GAM-061'], [r], [r], undefined, []);
+  assert.deepEqual([data.pricePerDay, data.price3to6, data.price7to13, data.price14to29, data.price30plus], [1, 1, 1, 1, 1]);
+  assert.ok(issues.some(i => /^raised to minimum: 1–2 days 0\.33→1\.00, 3–6 days 0\.28→1\.00/.test(i)), issues.join(' | '));
+  assert.ok(!issues.some(i => /not decreasing/.test(i)));
+  const partly: ParcRow = { ...r, tiers: [1.1, 0.94, 0.79, 0.71, 0.63] };
+  const p2 = buildProduct(sheet, ['LOC-GAM-061'], [partly], [partly], undefined, []).data;
+  assert.deepEqual([p2.pricePerDay, p2.price3to6, p2.price30plus], [1.1, 1, 1]);
+});

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   getRateForDays, getEffectiveRate, getMinPrice, billableDaysFromMs, toLak, depositPercentFor,
   depositForLine, priceLine, couponPercentFor, orderDiscount, type PricedProduct,
+  MIN_PRICE_PER_DAY_USD, raiseToMinimum, tierProblems,
 } from '../../functions/src/shared/pricing';
 
 const H = 3_600_000;
@@ -66,4 +67,32 @@ test('order discount is prorated and sums exactly', () => {
   assert.equal(d.total, 33_300);
   assert.equal(d.perLine.reduce((a, b) => a + b, 0), d.total);
   assert.deepEqual(orderDiscount([100_000], 0), { total: 0, perLine: [0] });
+});
+
+test('minimum 1 USD a day: raising keeps the tiers non-increasing', () => {
+  assert.equal(MIN_PRICE_PER_DAY_USD, 1);
+  const r = raiseToMinimum([1.1, 0.94, 0.79, 0.71, 0.63]);
+  assert.deepEqual(r.tiers, [1.1, 1, 1, 1, 1]);
+  assert.deepEqual(r.raised.map(x => x.label), ['3–6 days', '7–13 days', '14–29 days', '30+ days']);
+  assert.ok(r.tiers.every((t, i) => i === 0 || t <= r.tiers[i - 1]));
+  assert.deepEqual(raiseToMinimum([2, 1.5, 1, 1, 1]).raised, []);
+});
+
+test('tier problems: below the minimum, higher than a shorter tier, empty allowed (not 1–2 days)', () => {
+  assert.deepEqual(tierProblems([10, 8, 6, 5, 4]), [null, null, null, null, null]);
+  assert.deepEqual(tierProblems([10, 0, 0, 0, 0]), [null, null, null, null, null], 'empty = use the shorter tier');
+  assert.equal(tierProblems([0, 0, 0, 0, 0])[0], 'Enter a price for 1–2 days.');
+  assert.equal(tierProblems([0.5, 0, 0, 0, 0])[0], 'Minimum 1 USD per day.');
+  assert.equal(tierProblems([10, 8, 0, 9, 0])[3], 'Must not be higher than the 3–6 days price.');
+  assert.equal(tierProblems([10, 8, 6, 5, 0.9])[4], 'Minimum 1 USD per day.');
+});
+
+test('a price below the minimum in the database is never charged below 1 USD a day', () => {
+  const cheap: PricedProduct = { pricePerDay: 0.33, price3to6: 0.28, price7to13: 0.24, price14to29: 0.22, price30plus: 0.19, deposit: 4 };
+  assert.equal(getEffectiveRate(cheap, 1), 1);
+  assert.equal(getEffectiveRate(cheap, 30), 1);
+  assert.equal(getMinPrice(cheap), 1);
+  const line = priceLine({ product: cheap, pickupAtMs: 0, returnAtMs: 3 * 24 * H, quantity: 1, exchangeRate: 20_000, depositPercent: 100 })!;
+  assert.equal(line.pricePerDay, 20_000, '1 USD, not 0.28 USD');
+  assert.equal(line.subtotal, 60_000);
 });

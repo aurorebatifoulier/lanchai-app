@@ -13,6 +13,46 @@ export interface PricedProduct {
   deposit: number;       // USD, before the customer-type percentage
 }
 
+/** Business rule: no tier ever below 1 USD a day. The ONE value — the admin product form,
+ *  the catalogue import and every rental computation (getEffectiveRate → priceLine →
+ *  createReservations) use it. */
+export const MIN_PRICE_PER_DAY_USD = 1;
+
+export type PriceTierField = 'pricePerDay' | 'price3to6' | 'price7to13' | 'price14to29' | 'price30plus';
+/** The 5 tiers, shortest first (prices must not increase along this list). */
+export const PRICE_TIERS: { field: PriceTierField; label: string }[] = [
+  { field: 'pricePerDay', label: '1–2 days' },
+  { field: 'price3to6', label: '3–6 days' },
+  { field: 'price7to13', label: '7–13 days' },
+  { field: 'price14to29', label: '14–29 days' },
+  { field: 'price30plus', label: '30+ days' },
+];
+
+/** Raises every tier below the minimum to it (USD, to the cent). `raised` lists the changes. */
+export function raiseToMinimum(tiers: number[]): { tiers: number[]; raised: { label: string; from: number }[] } {
+  const raised: { label: string; from: number }[] = [];
+  const out = tiers.map((t, i) => {
+    if (t < MIN_PRICE_PER_DAY_USD) { raised.push({ label: PRICE_TIERS[i]?.label ?? String(i), from: t }); return MIN_PRICE_PER_DAY_USD; }
+    return t;
+  });
+  return { tiers: out, raised };
+}
+
+/**
+ * Problems per tier (shortest first; 0 / empty = "use the shorter tier", allowed except for
+ * the 1–2 day price): below the minimum, or more expensive than a shorter tier.
+ */
+export function tierProblems(tiers: number[]): (string | null)[] {
+  return tiers.map((t, i) => {
+    if (i === 0 && !(t > 0)) return 'Enter a price for 1–2 days.';
+    if (!(t > 0)) return null;
+    if (t < MIN_PRICE_PER_DAY_USD) return `Minimum ${MIN_PRICE_PER_DAY_USD} USD per day.`;
+    const shorter = tiers.slice(0, i).map((v, j) => ({ v, j })).filter(x => x.v > 0).pop();
+    if (shorter && t > shorter.v) return `Must not be higher than the ${PRICE_TIERS[shorter.j].label} price.`;
+    return null;
+  });
+}
+
 export function getRateForDays(product: PricedProduct, days: number): number {
   if (days >= 30) return product.price30plus;
   if (days >= 14) return product.price14to29;
@@ -37,7 +77,8 @@ export function getEffectiveRate(product: PricedProduct, days: number): number |
   if (matchIdx === -1) return null;
   for (let i = matchIdx; i < TIER_SPECS.length; i++) {
     const p = TIER_SPECS[i].price(product);
-    if (p > 0) return p;
+    // A tier below the minimum (a wrong price in the database) is never charged below it.
+    if (p > 0) return Math.max(p, MIN_PRICE_PER_DAY_USD);
   }
   return null;
 }
@@ -47,7 +88,7 @@ export function getMinPrice(product: PricedProduct): number | null {
   const prices = [
     product.pricePerDay, product.price3to6, product.price7to13, product.price14to29, product.price30plus,
   ].filter(p => p > 0);
-  return prices.length > 0 ? Math.min(...prices) : null;
+  return prices.length > 0 ? Math.max(Math.min(...prices), MIN_PRICE_PER_DAY_USD) : null;
 }
 
 /** 24h-block billing: Fri 10:00 → Sat 10:00 = exactly 1 day; at least 1. */

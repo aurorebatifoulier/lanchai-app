@@ -6,7 +6,8 @@
 // LOC id(s): doc id `loc-too-001`, `loc-hom-003-out-001-out-002`… — re-running updates
 // the catalogue fields of the same docs (never status, stock, counters or access) and
 // re-uploads photos only when they changed (SHA-256).
-// Money stays in USD exactly as in the xlsx (rounded to the cent) — Product prices are USD.
+// Money stays in USD exactly as in the xlsx (rounded to the cent) — Product prices are USD —
+// except that a tier below MIN_PRICE_PER_DAY_USD (1 USD) is raised to it ("raised to minimum").
 // deposit = the TOURIST (100 %) column; the resident deposit is computed by the app
 // (depositPercentFor + config/loyalty.depositPercentByType).
 // Renter copy (name, shortDesc, description, goodToKnow, keywords) comes from
@@ -17,6 +18,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync, statSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { CATEGORY_CONFIG } from '../src/shared/categories';
+import { MIN_PRICE_PER_DAY_USD, raiseToMinimum, tierProblems } from '../src/shared/pricing';
 import { CATALOGUE_COPY, type ProductCopy } from './catalogueCopy';
 
 // ── Ids ──────────────────────────────────────────────────────────────────────────
@@ -358,6 +360,12 @@ export function buildProduct(sheet: Sheet, ids: string[], rows: ParcRow[], allRo
   if (!copy) issues.push('copy to write (catalogueCopy.ts)');
   if (photos.length < 2) issues.push(`${photos.length} photo${photos.length === 1 ? '' : 's'} (2+ recommended)`);
 
+  // Minimum 1 USD a day on every tier (shared/pricing.ts), then the tiers must not increase.
+  const { tiers, raised } = raiseToMinimum(money.tiers.map(cents));
+  if (raised.length) issues.push(`raised to minimum: ${raised.map(r => `${r.label} ${r.from.toFixed(2)}→${MIN_PRICE_PER_DAY_USD.toFixed(2)}`).join(', ')}`);
+  const tierIssues = tierProblems(tiers).filter((x): x is string => !!x);
+  if (tierIssues.length) issues.push(`tiers not decreasing: ${tiers.join(' / ')}`);
+
   const name = copy?.name ?? sentenceCase(sheet.productName.replace(/\s*\((English Edition)\)\s*/i, ' ').trim());
   const firstSentence = (sheet.overview[0] ?? '').split(/(?<=\.)\s/)[0] ?? '';
   const main = CATEGORY_CONFIG.find(c => c.id === categories[0]);
@@ -367,11 +375,11 @@ export function buildProduct(sheet: Sheet, ids: string[], rows: ParcRow[], allRo
     description: copy?.description ?? sheet.overview.join(' '),
     categories: categories.slice(0, 5),
     category: categories[0],
-    pricePerDay: cents(money.tiers[0]),
-    price3to6: cents(money.tiers[1]),
-    price7to13: cents(money.tiers[2]),
-    price14to29: cents(money.tiers[3]),
-    price30plus: cents(money.tiers[4]),
+    pricePerDay: tiers[0],
+    price3to6: tiers[1],
+    price7to13: tiers[2],
+    price14to29: tiers[3],
+    price30plus: tiers[4],
     deposit: cents(money.depositTourist),
     retailPrice: cents(money.replacement),
     whatsIncluded,
