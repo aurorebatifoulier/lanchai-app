@@ -35,6 +35,7 @@ import {
 } from '@/lib/filterConfig';
 import { useExchangeRate } from '@/lib/exchangeRate';
 import { toLak, formatLakRange } from '@/utils/currency';
+import { dailyEquivalentUsd } from '@/utils/pricing';
 import { fetchAllOccupancy, gridAvailability, type OccupancyRecord } from '@/utils/availability';
 import PressScale from '@/components/PressScale';
 import { useProductSearch, bestMatchId } from '@/hooks/useProductSearch';
@@ -166,8 +167,8 @@ export default function LikedScreen() {
     if (filters.availableOnly) list = list.filter(p => p.available);
     // PRICE_CONFIG / filters.priceMin/Max are LAK-denominated; pricePerDay is USD.
     if (exchangeRate != null) {
-      if (filters.priceMin > PRICE_CONFIG.min) list = list.filter(p => toLak(p.pricePerDay, exchangeRate) >= filters.priceMin);
-      if (filters.priceMax < PRICE_CONFIG.max) list = list.filter(p => toLak(p.pricePerDay, exchangeRate) <= filters.priceMax);
+      if (filters.priceMin > PRICE_CONFIG.min) list = list.filter(p => toLak(dailyEquivalentUsd(p), exchangeRate) >= filters.priceMin);
+      if (filters.priceMax < PRICE_CONFIG.max) list = list.filter(p => toLak(dailyEquivalentUsd(p), exchangeRate) <= filters.priceMax);
     }
     if (filters.minRating > 0) list = list.filter(p => p.averageRating != null && p.averageRating >= filters.minRating);
 
@@ -177,10 +178,10 @@ export default function LikedScreen() {
         if (!search.active) list.sort((a, b) => (b.bookingsCount ?? b.rentalCount ?? 0) - (a.bookingsCount ?? a.rentalCount ?? 0));
         break;
       case 'price-asc':
-        list.sort((a, b) => a.pricePerDay - b.pricePerDay);
+        list.sort((a, b) => dailyEquivalentUsd(a) - dailyEquivalentUsd(b));
         break;
       case 'price-desc':
-        list.sort((a, b) => b.pricePerDay - a.pricePerDay);
+        list.sort((a, b) => dailyEquivalentUsd(b) - dailyEquivalentUsd(a));
         break;
       case 'newest':
         list.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));

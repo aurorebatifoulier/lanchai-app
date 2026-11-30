@@ -32,7 +32,7 @@ import { removeBagItems, listenBagItems, BagItem } from '@/lib/bag';
 import { sendNotif } from '@/lib/notifications';
 import { Product } from '@/lib/mockData';
 import { billableDaysFromDates, fmtReservationLabel, rentalForLine, rentalCapNote } from '@/utils/pricing';
-import { useExchangeRate, useVatPercent, useRentalCapPct, DEFAULT_VAT_PERCENT } from '@/lib/exchangeRate';
+import { useExchangeRate, useVatPercent, useRentalCapPct, useMinPricePerWeek, DEFAULT_VAT_PERCENT } from '@/lib/exchangeRate';
 import { splitHtVat } from '@/utils/currency';
 import { useLoyaltyConfig, depositPercentFor, isLoyaltyExcluded, TIER_LABELS } from '@/lib/loyalty';
 import { getProductAccessState } from '@/utils/productAccess';
@@ -61,6 +61,9 @@ interface CheckoutItem {
   quantity:     number;
   pricePerDay:  number;
   subtotal:     number;
+  /** Weekly products: weeks + LAK per week (else null). */
+  weeks:        number | null;
+  pricePerWeek: number | null;
   capNote:      string | null;
   deposit:      number;
   pickupLabel:  string;
@@ -76,6 +79,7 @@ export default function BagSummaryScreen() {
   const { user }     = useAuth();
   const exchangeRate = useExchangeRate();
   const capPct = useRentalCapPct();
+  const minWeekUsd = useMinPricePerWeek();
   const vatPercent = useVatPercent();
   const loyaltyConfig = useLoyaltyConfig();
 
@@ -141,9 +145,9 @@ export default function BagSummaryScreen() {
       if (pickupDate.getTime() < Date.now() + PICKUP_DELAY_MS) return []; // dates passed — stays in the bag
       if (getProductAccessState(product, profile?.loyaltyTier ?? null).locked) return []; // now restricted — never create a reservation for this item
       const days = billableDaysFromDates(pickupDate, returnDate);
-      // The server's formula (shared rentalForLine): rounded-up daily rate + rental cap.
-      const rental = rentalForLine({ product, days, quantity: raw.quantity, exchangeRate, capPct });
-      if (rental === null) return []; // unpriced — never create a reservation for this item
+      // The server's formula (shared rentalForLine): rounded-up rate, guard, cap.
+      const rental = rentalForLine({ product, days, quantity: raw.quantity, exchangeRate, capPct, minWeekUsd });
+      if (rental === null) return []; // unpriced, or weekly but not whole weeks — stays in the bag
       const depositPercent = depositPercentFor(profile?.customerType, profile?.loyaltyTier, loyaltyConfig);
       // Per unit × quantity — the server's formula (shared depositForLine).
       const depositLak = depositForLine(product.deposit, exchangeRate, depositPercent, raw.quantity).deposit;
@@ -157,6 +161,8 @@ export default function BagSummaryScreen() {
         durationDays: days,
         quantity:     raw.quantity,
         pricePerDay:  rental.pricePerDay,
+        weeks:        rental.unit === 'week' ? rental.weeks : null,
+        pricePerWeek: rental.pricePerWeek,
         subtotal:     rental.subtotal,
         capNote:      rental.capped ? rentalCapNote(rental.capPct) : null,
         deposit:      depositLak,
@@ -164,7 +170,7 @@ export default function BagSummaryScreen() {
         returnLabel:  fmtReservationLabel(returnDate),
       }];
     });
-  }, [rawItems, productMap, exchangeRate, profile, loyaltyConfig, capPct]);
+  }, [rawItems, productMap, exchangeRate, profile, loyaltyConfig, capPct, minWeekUsd]);
 
   // Bag lines that can't be booked now (no / past dates, unpriced, locked…): they are NOT
   // booked and STAY in the bag — said on screen, never silently dropped.
@@ -353,7 +359,9 @@ export default function BagSummaryScreen() {
               lines={[
                 item.pickupLabel,
                 c.returnArrow(item.returnLabel),
-                `${c.dayLine(item.durationDays, item.pricePerDay.toLocaleString('en-US'), item.quantity)}`,
+                item.weeks != null && item.pricePerWeek != null
+                  ? c.weekLine(item.weeks, item.pricePerWeek.toLocaleString('en-US'), item.quantity)
+                  : c.dayLine(item.durationDays, item.pricePerDay.toLocaleString('en-US'), item.quantity),
                 ...(item.capNote ? [item.capNote] : []),
               ]}
               right={`${item.subtotal.toLocaleString('en-US')} LAK`}

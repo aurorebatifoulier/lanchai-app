@@ -8,12 +8,15 @@ import { HOME_COPY } from '@/constants/homeCopy';
 import { ProductThumb } from '@/components/home/ProductThumb';
 import type { Product } from '@/lib/mockData';
 import { toLak } from '@/utils/currency';
+import { tierUsd, rentalModeOf, weekUsd } from '@/utils/pricing';
+import { useMinPricePerWeek } from '@/lib/exchangeRate';
 import PressScale from '@/components/PressScale';
 
 // Home "Under {X} LAK a day" (validated mockup): light-amber card, 2×2 mini cards
 // (thumbnail, name, price in an amber chip). 4 shown, or 2 when only 2–3 match.
 export default function BudgetPicks({ products, thresholdLak, exchangeRate }: { products: Product[]; thresholdLak: number; exchangeRate: number | null }) {
   const router = useRouter();
+  const minWeekUsd = useMinPricePerWeek();
   const shown = products.slice(0, products.length >= 4 ? 4 : 2);
   return (
     <View style={s.card}>
@@ -39,7 +42,11 @@ export default function BudgetPicks({ products, thresholdLak, exchangeRate }: { 
             <Text style={s.name} numberOfLines={1}>{p.name}</Text>
             {exchangeRate != null && (
               <View style={s.price}>
-                <Text style={s.priceText}>{toLak(p.pricePerDay, exchangeRate).toLocaleString('en-US')}</Text>
+                <Text style={s.priceText}>
+                  {rentalModeOf(p) === 'weekly'
+                    ? `${toLak(weekUsd(p, minWeekUsd), exchangeRate).toLocaleString('en-US')} / week`
+                    : toLak(tierUsd(p, 'pricePerDay'), exchangeRate).toLocaleString('en-US')}
+                </Text>
               </View>
             )}
           </PressScale>

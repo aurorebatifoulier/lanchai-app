@@ -5,7 +5,7 @@
 // several visits. Never mentions the internal late-return grace period.
 
 /** Bumped whenever the agreement's wording or layout changes (stamped on each agreement). */
-export const AGREEMENT_TEMPLATE_VERSION = '2026-11-30.7'; // .7: rental cap note; .6: full checklist, accessories, defects, photos, deposit method
+export const AGREEMENT_TEMPLATE_VERSION = '2026-11-30.8'; // .8: weekly rentals (n weeks × price); .7: rental cap note; .6: full checklist, accessories, defects, photos, deposit method
 
 export type AgreementMethod = 'signature' | 'paper';
 
@@ -46,6 +46,9 @@ export interface AgreementLine {
   pricePerDay: number;
   /** Rental capped at this % of the item's value (shared rentalForLine) — shown under the rental. */
   rentalCapPct?: number | null;
+  /** Weekly booking (books): LAK per week + weeks — the rental line reads "n weeks × price". */
+  pricePerWeek?: number | null;
+  durationWeeks?: number | null;
   /** Before coupon (LAK). */
   subtotal: number;
   /** Coupon / promo on this line (LAK), 0 when none. */
@@ -138,6 +141,7 @@ export const AGREEMENT_COPY = {
   from: 'Pick-up',
   to: 'Return',
   rentalDays: (days: number, rate: string) => `${days} ${days === 1 ? 'day' : 'days'} × ${rate} LAK`,
+  rentalWeeks: (weeks: number, rate: string) => `${weeks} ${weeks === 1 ? 'week' : 'weeks'} × ${rate} LAK`,
   coupon: 'Coupon',
   rental: 'Rental',
   rentalTotal: 'Rental after discount',

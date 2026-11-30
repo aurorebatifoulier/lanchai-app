@@ -3,6 +3,7 @@ export const BOOKING_COPY = {
   title: 'Your booking',
   checkoutTitle: 'Checkout',
   fromPerDay: (x: string) => `From ${x} LAK / day`,
+  perWeek: (x: string) => `${x} LAK / week`,
 
   when: 'When?',
   dates: 'Dates',
@@ -22,6 +23,12 @@ export const BOOKING_COPY = {
   total: 'Your total',
   dayLine: (days: number, rate: string, qty: number) =>
     `${days} ${days === 1 ? 'day' : 'days'} × ${rate} LAK${qty > 1 ? ` × ${qty}` : ''}`,
+  /** Weekly products (books). */
+  weekLine: (weeks: number, rate: string, qty: number) =>
+    `${weeks} ${weeks === 1 ? 'week' : 'weeks'} × ${rate} LAK${qty > 1 ? ` × ${qty}` : ''}`,
+  weeks: (n: number) => `${n} ${n === 1 ? 'week' : 'weeks'}`,
+  wholeWeeks: (pickupTime: string) =>
+    `Rented by the week: return 1, 2, 3… weeks later${pickupTime ? `, by ${pickupTime}` : ''}.`,
   rentalItems: (n: number) => `Rental · ${n} ${n === 1 ? 'item' : 'items'}`,
   coupon: (tier: string, pct: number) => `${tier} coupon · ${pct}% off`,
   apply: 'Apply',

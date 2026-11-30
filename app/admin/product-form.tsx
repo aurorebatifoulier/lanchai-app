@@ -38,9 +38,9 @@ import { adjustProductStockCondition, type LoyaltyTier } from '@/lib/firestore';
 import CategoryPicker from '@/components/admin/CategoryPicker';
 import { categoriesOf, categoryLabel, isCategoryId, sanitizeCategories } from '@/functions/src/shared/categories';
 import CropScreen from '@/components/CropScreen';
-import { useExchangeRate } from '@/lib/exchangeRate';
+import { useExchangeRate, useMinPricePerWeek } from '@/lib/exchangeRate';
 import { formatLak } from '@/utils/currency';
-import { tierProblems, MIN_PRICE_PER_DAY_USD } from '@/utils/pricing';
+import { tierProblems, boundaryTotalsUsd, MIN_PRICE_PER_DAY_USD, MIN_PRICE_LONG_TIERS_USD, type RentalMode } from '@/utils/pricing';
 import { TIER_ORDER, TIER_LABELS } from '@/lib/loyalty';
 import AdminDateTimePicker from '@/components/AdminDateTimePicker';
 import { ConfirmBox } from '@/components/ConfirmBox';
@@ -144,6 +144,7 @@ export default function AdminProductFormScreen() {
   const { id } = useLocalSearchParams<{ id?: string }>();
   const isEdit = !!id;
   const exchangeRate = useExchangeRate();
+  const minWeekUsd = useMinPricePerWeek();
 
   // ── Form state ─────────────────────────────────────────────────────────────
   const [name,        setName]        = useState('');
@@ -158,6 +159,9 @@ export default function AdminProductFormScreen() {
   // vocabulary) until the admin edits them; existing products: untouched, Suggested row only.
   const [keywords, setKeywords] = useState<string[]>([]);
   const keywordsTouched = useRef(false);
+  // 'weekly' = books: booked in whole weeks at a price per week (the daily tiers are kept but ignored).
+  const [rentalMode, setRentalMode] = useState<RentalMode>('daily');
+  const [pricePerWeek, setPricePerWeek] = useState('');
   const [pricePerDay, setPricePerDay] = useState('');
   const [price3to6,   setPrice3to6]   = useState('');
   const [price7to13,  setPrice7to13]  = useState('');
@@ -221,6 +225,8 @@ export default function AdminProductFormScreen() {
         setCategories(cats);
         setLegacyCategory(cats.length === 0 && typeof d.category === 'string' && d.category ? d.category : null);
         setDescription(d.description ?? '');
+        setRentalMode(d.rentalMode === 'weekly' ? 'weekly' : 'daily');
+        setPricePerWeek(d.pricePerWeek != null ? String(d.pricePerWeek) : '');
         setPricePerDay(d.pricePerDay != null ? String(d.pricePerDay) : '');
         setPrice3to6(d.price3to6  != null ? String(d.price3to6)  : '');
         setPrice7to13(d.price7to13 != null ? String(d.price7to13) : '');
@@ -282,6 +288,16 @@ export default function AdminProductFormScreen() {
   const tierErrors = tierProblems(tierRaw.map(parseNum));
   const tierError = (i: number): string | undefined =>
     (submitted || tierRaw[i].trim() !== '' ? tierErrors[i] : null) ?? undefined;
+  // Totals at the tier boundaries (floors + "a longer rental never costs less"), USD.
+  const boundaries = boundaryTotalsUsd({
+    pricePerDay: parseNum(pricePerDay), price3to6: parseNum(price3to6), price7to13: parseNum(price7to13),
+    price14to29: parseNum(price14to29), price30plus: parseNum(price30plus), deposit: 0,
+  });
+  const weekly = rentalMode === 'weekly';
+  const weekProblem = !(parseNum(pricePerWeek) > 0) ? 'Enter a price per week.'
+    : parseNum(pricePerWeek) < minWeekUsd ? `Minimum ${minWeekUsd} USD per week.` : null;
+  const weekError = (submitted || pricePerWeek.trim() !== '' ? weekProblem : null) ?? undefined;
+  const pricingOk = weekly ? !weekProblem : tierErrors.every(e => !e);
   const errors = submitted ? (() => {
     const e: Record<string, string> = {};
     if (!name.trim())              e.name        = 'Name is required.';
@@ -303,7 +319,7 @@ export default function AdminProductFormScreen() {
     !saving &&
     name.trim().length > 0 &&
     categories.length > 0 &&
-    tierErrors.every(e => !e) &&
+    pricingOk &&
     parseNum(deposit) >= 0 &&
     parseQty(quantity) >= 1 &&
     (isEdit || parseNum(retailPrice) > 0) &&
@@ -467,6 +483,8 @@ export default function AdminProductFormScreen() {
         // Main category first; `category` = legacy mirror for older app versions.
         categories:  sanitizeCategories(categories),
         category:    categories[0],
+        rentalMode,
+        pricePerWeek: pricePerWeek.trim() ? parseNum(pricePerWeek) : null,
         pricePerDay: parseNum(pricePerDay),
         price3to6:   parseNum(price3to6),
         price7to13:  parseNum(price7to13),
@@ -529,7 +547,7 @@ export default function AdminProductFormScreen() {
     }
   }, [
     canSave, saving, isEdit, id,
-    name, shortDesc, description, categories,
+    name, shortDesc, description, categories, rentalMode, pricePerWeek,
     pricePerDay, price3to6, price7to13, price14to29, price30plus,
     retailPrice, deposit, quantity, status, available, router,
     uploadItems,
@@ -716,50 +734,106 @@ export default function AdminProductFormScreen() {
 
           {/* ── PRICING ───────────────────────────────────────────────── */}
           <SectionLabel title="Pricing (USD)" />
-          <Text style={f.hint}>{`Minimum ${MIN_PRICE_PER_DAY_USD} USD per day for every tier. Longer rentals can't cost more per day than shorter ones; leave a tier empty to use the shorter one.`}</Text>
-
-          <Field label="Base price / day — 1–2 days" required error={tierError(0)}>
-            <View style={f.numRow}>
-              <TextInput
-                style={[f.input, f.numInput, !!tierError(0) && f.inputErr]}
-                value={pricePerDay}
-                onChangeText={setPricePerDay}
-                placeholder="e.g. 3.50"
-                placeholderTextColor={COLORS.fg3}
-                {...numInputProps}
-              />
-              <Text style={f.unit}>USD</Text>
+          <Field label="Rented by">
+            <View style={f.modeRow}>
+              {(['daily', 'weekly'] as const).map(m => (
+                <TouchableOpacity
+                  key={m}
+                  style={[f.modeChip, rentalMode === m && f.modeChipOn]}
+                  onPress={() => setRentalMode(m)}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: rentalMode === m }}
+                >
+                  <Text style={[f.modeChipText, rentalMode === m && f.modeChipTextOn]}>{m === 'daily' ? 'Day' : 'Week'}</Text>
+                </TouchableOpacity>
+              ))}
             </View>
-            {parseNum(pricePerDay) > 0 && exchangeRate != null && (
-              <Text style={f.preview}>{formatLak(parseNum(pricePerDay), exchangeRate)}</Text>
-            )}
+            <Text style={f.hint}>
+              {weekly
+                ? 'Booked in whole weeks only (7, 14, 21… days) — e.g. books. The daily tiers are kept but not used.'
+                : 'Daily tiers, from 1–2 days to 30+ days.'}
+            </Text>
           </Field>
 
-          {(
-            [
-              ['3–6 days',   price3to6,   setPrice3to6],
-              ['7–13 days',  price7to13,  setPrice7to13],
-              ['14–29 days', price14to29, setPrice14to29],
-              ['30+ days',   price30plus, setPrice30plus],
-            ] as [string, string, React.Dispatch<React.SetStateAction<string>>][]
-          ).map(([lbl, val, setter], i) => (
-            <Field key={lbl} label={lbl} error={tierError(i + 1)}>
+          {weekly ? (
+            <Field label="Price per week" required error={weekError}>
               <View style={f.numRow}>
                 <TextInput
-                  style={[f.input, f.numInput, !!tierError(i + 1) && f.inputErr]}
-                  value={val}
-                  onChangeText={setter}
-                  placeholder="0"
+                  style={[f.input, f.numInput, !!weekError && f.inputErr]}
+                  value={pricePerWeek}
+                  onChangeText={setPricePerWeek}
+                  placeholder={`e.g. ${minWeekUsd}`}
                   placeholderTextColor={COLORS.fg3}
                   {...numInputProps}
                 />
                 <Text style={f.unit}>USD</Text>
               </View>
-              {parseNum(val) > 0 && exchangeRate != null && (
-                <Text style={f.preview}>{formatLak(parseNum(val), exchangeRate)}</Text>
+              {parseNum(pricePerWeek) > 0 && exchangeRate != null && (
+                <Text style={f.preview}>{`${formatLak(Math.max(parseNum(pricePerWeek), minWeekUsd), exchangeRate)} / week`}</Text>
+              )}
+              <Text style={f.hint}>{`Minimum ${minWeekUsd} USD per week (Shop settings → Money).`}</Text>
+            </Field>
+          ) : (
+            <>
+              <Text style={f.hint}>{`Minimum ${MIN_PRICE_PER_DAY_USD} USD per day for 1–2 days, ${MIN_PRICE_LONG_TIERS_USD} USD per day for longer tiers. Longer rentals can't cost more per day than shorter ones; leave a tier empty to use the shorter one.`}</Text>
+
+            <Field label="Base price / day — 1–2 days" required error={tierError(0)}>
+              <View style={f.numRow}>
+                <TextInput
+                  style={[f.input, f.numInput, !!tierError(0) && f.inputErr]}
+                  value={pricePerDay}
+                  onChangeText={setPricePerDay}
+                  placeholder="e.g. 3.50"
+                  placeholderTextColor={COLORS.fg3}
+                  {...numInputProps}
+                />
+                <Text style={f.unit}>USD</Text>
+              </View>
+              {parseNum(pricePerDay) > 0 && exchangeRate != null && (
+                <Text style={f.preview}>{formatLak(parseNum(pricePerDay), exchangeRate)}</Text>
               )}
             </Field>
-          ))}
+
+            {(
+              [
+                ['3–6 days',   price3to6,   setPrice3to6],
+                ['7–13 days',  price7to13,  setPrice7to13],
+                ['14–29 days', price14to29, setPrice14to29],
+                ['30+ days',   price30plus, setPrice30plus],
+              ] as [string, string, React.Dispatch<React.SetStateAction<string>>][]
+            ).map(([lbl, val, setter], i) => (
+              <Field key={lbl} label={lbl} error={tierError(i + 1)}>
+                <View style={f.numRow}>
+                  <TextInput
+                    style={[f.input, f.numInput, !!tierError(i + 1) && f.inputErr]}
+                    value={val}
+                    onChangeText={setter}
+                    placeholder="0"
+                    placeholderTextColor={COLORS.fg3}
+                    {...numInputProps}
+                  />
+                  <Text style={f.unit}>USD</Text>
+                </View>
+                {parseNum(val) > 0 && exchangeRate != null && (
+                  <Text style={f.preview}>{formatLak(parseNum(val), exchangeRate)}</Text>
+                )}
+              </Field>
+            ))}
+
+              {parseNum(pricePerDay) > 0 && (
+                <View style={f.boundaryBox}>
+                  <Text style={f.boundaryTitle}>Totals at tier boundaries</Text>
+                  {boundaries.map(b => (
+                    <Text key={b.from} style={f.boundaryLine}>
+                      {`${b.from} d → ${b.to} d: ${b.fromUsd.toFixed(2)} → ${b.toUsd.toFixed(2)} USD${b.raised ? '  (raised to the shorter rental)' : ''}`}
+                    </Text>
+                  ))}
+                  <Text style={f.hint}>A longer rental never costs less than a shorter one — the total is raised when needed.</Text>
+                </View>
+              )}
+            </>
+          )}
 
           <Field
             label="Retail / replacement value"
@@ -1566,6 +1640,14 @@ const f = StyleSheet.create({
   asterisk:   { color: COLORS.danger },
   errorText:  { fontSize: 11, fontWeight: '600', color: COLORS.danger, marginTop: 5 },
   hint:       { fontSize: 11, fontWeight: '500', color: COLORS.fg3, marginTop: 5 },
+  modeRow:    { flexDirection: 'row', gap: 8 },
+  modeChip:   { paddingHorizontal: 18, height: 36, borderRadius: 10, borderWidth: 1, borderColor: SHADES.border, alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.white },
+  modeChipOn: { backgroundColor: SHADES.amber, borderColor: SHADES.amber },
+  modeChipText:   { fontSize: 13, fontWeight: '600', color: COLORS.fg2 },
+  modeChipTextOn: { color: SHADES.carbon },
+  boundaryBox:   { marginTop: 4, marginBottom: 14, padding: 12, borderRadius: 12, backgroundColor: SHADES.amberSoft },
+  boundaryTitle: { fontSize: 12, fontWeight: '700', color: SHADES.carbon, marginBottom: 4 },
+  boundaryLine:  { fontSize: 12, fontWeight: '500', color: COLORS.fg2, marginTop: 2 },
   preview:    { fontSize: 12, fontWeight: '600', color: SHADES.amberText, marginTop: 5 },
 
   // Input

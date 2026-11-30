@@ -19,6 +19,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { CATEGORY_CONFIG, categoriesOf, categoryLabel } from '@/functions/src/shared/categories';
 import { useExchangeRate } from '@/lib/exchangeRate';
 import { formatLak } from '@/utils/currency';
+import { tierUsd, weekUsd, rentalModeOf } from '@/utils/pricing';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -27,7 +28,8 @@ interface ProductRow {
   name: string;
   /** categoriesOf(doc) — main first; may hold a retired id on unmigrated products. */
   categories: string[];
-  pricePerDay: number;
+  /** Headline price as renters see it (USD): 1–2 day tier floored, or per week. */
+  price: { usd: number; unit: 'day' | 'week' };
   quantity: number;
   status: 'draft' | 'published' | 'archived';
   available: boolean;
@@ -82,7 +84,11 @@ export default function AdminProductsScreen() {
               id:          d.id,
               name:        data.name        ?? '',
               categories:  categoriesOf(data),
-              pricePerDay: data.pricePerDay ?? 0,
+              // The headline price as renters see it: 1–2 day tier (floored) or "/ week".
+              price:       (() => {
+                if (rentalModeOf(data) === 'weekly') return { usd: weekUsd(data), unit: 'week' as const };
+                return { usd: tierUsd({ ...data, pricePerDay: data.pricePerDay ?? 0 } as never, 'pricePerDay'), unit: 'day' as const };
+              })(),
               quantity:    data.quantity    ?? 0,
               status:      data.status      ?? 'draft',
               available:   data.available   ?? true,
@@ -230,7 +236,7 @@ export default function AdminProductsScreen() {
                         </View>
                       )}
                       <Text style={s.rowDetail}>
-                        {formatLak(item.pricePerDay, exchangeRate)} / day · qty {item.quantity}
+                        {formatLak(item.price.usd, exchangeRate)} / {item.price.unit} · qty {item.quantity}
                       </Text>
                     </View>
                   </View>

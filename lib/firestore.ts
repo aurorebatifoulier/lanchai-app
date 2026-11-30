@@ -241,6 +241,10 @@ export interface RentalDoc {
   /** The rental was capped at rentalCapPct % of the item's value × quantity (createReservations). */
   rentalCapped?: boolean;
   rentalCapPct?: number;
+  /** Weekly booking (books): LAK per week + weeks; pricePerDay = week ÷ 7 (late-fee base). */
+  rentalMode?: 'daily' | 'weekly';
+  pricePerWeek?: number;
+  durationWeeks?: number;
   total: number;    // rental fee only — does NOT include deposit (deposit is tracked separately)
   deposit: number;   // line total = depositPerUnit × quantity (createReservations)
   /** Unit deposit (LAK), frozen by createReservations. Absent on older reservations. */
@@ -460,7 +464,7 @@ export type BookingErrorCode =
   | 'unauthenticated' | 'invalid-request' | 'phone-required' | 'account-pending' | 'account-on-hold'
   | 'product-unavailable' | 'access-restricted' | 'invalid-slot' | 'too-soon' | 'invalid-dates'
   | 'unpriced' | 'slot-unavailable' | 'coupon-invalid' | 'pricing-not-configured' | 'internal'
-  | 'id-required' | 'id-rejected' | 'promo-invalid' | 'one-discount' | 'pack-invalid';
+  | 'id-required' | 'id-rejected' | 'promo-invalid' | 'one-discount' | 'pack-invalid' | 'whole-weeks';
 
 const BOOKING_ERROR_MESSAGES: Record<BookingErrorCode, string> = {
   'unauthenticated':        'Please sign in to book.',
@@ -483,6 +487,7 @@ const BOOKING_ERROR_MESSAGES: Record<BookingErrorCode, string> = {
   'promo-invalid':          'This promo code can’t be used anymore. Remove it and try again.',
   'one-discount':           'Only one discount can be used per booking.',
   'pack-invalid':           'The pack price no longer applies. Check your items and try again.',
+  'whole-weeks':            'This item is rented by the week: pick 7, 14, 21… days.',
 };
 
 /** Thrown by createBooking — `message` is ready to show to the renter. */
@@ -537,7 +542,7 @@ export async function createBooking(input: {
   } catch (err: any) {
     const code = (err?.details?.code ?? 'internal') as BookingErrorCode;
     // Promo: the server's own line ("This code has expired", "Minimum 300,000 LAK"…).
-    if ((code === 'promo-invalid' || code === 'pack-invalid') && typeof err?.message === 'string' && err.message) throw new BookingError(code, err.message);
+    if ((code === 'promo-invalid' || code === 'pack-invalid' || code === 'whole-weeks') && typeof err?.message === 'string' && err.message) throw new BookingError(code, err.message);
     throw new BookingError(code, BOOKING_ERROR_MESSAGES[code] ?? BOOKING_ERROR_MESSAGES.internal);
   }
 }

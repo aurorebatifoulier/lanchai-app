@@ -26,12 +26,12 @@ import {
 } from '@/lib/firestore';
 import type { Product } from '@/lib/mockData';
 import { useShopInfo, getShopTimeSlots } from '@/lib/shop';
-import { useExchangeRate, useVatPercent, useRentalCapPct } from '@/lib/exchangeRate';
+import { useExchangeRate, useVatPercent, useRentalCapPct, useMinPricePerWeek } from '@/lib/exchangeRate';
 import { useLoyaltyConfig, depositPercentFor, isLoyaltyExcluded, TIER_LABELS } from '@/lib/loyalty';
 import { useMyLoyalty } from '@/lib/loyaltyUi';
 import { useLinkedReturnTime } from '@/hooks/useLinkedReturnTime';
 import { getAvailableStock, effectiveStock } from '@/utils/availability';
-import { getEffectiveRate, getMinPrice, rentalForLine, rentalCapNote } from '@/utils/pricing';
+import { getEffectiveRate, rentalForLine, rentalCapNote, rentalModeOf, isWholeWeeks, displayPrice } from '@/utils/pricing';
 import { getAvailableTimeSlots } from '@/utils/timeSlots';
 import { toLak, splitHtVat } from '@/utils/currency';
 import { getProductAccessState } from '@/utils/productAccess';
@@ -67,6 +67,7 @@ export default function BookingNewScreen() {
   const exchangeRate = useExchangeRate();
   const vatPercent = useVatPercent();
   const capPct = useRentalCapPct();
+  const minWeekUsd = useMinPricePerWeek();
   const loyaltyConfig = useLoyaltyConfig();
   const bookingHold = useBookingHold();
   const { identity } = useMyIdentity();
@@ -128,10 +129,13 @@ export default function BookingNewScreen() {
   const returnAt = endDate && returnTime ? atTime(endDate, returnTime) : null;
   const returnValid = !!pickupAt && !!returnAt && returnAt > pickupAt;
   const days = pickupAt && returnAt && returnValid ? Math.max(1, Math.ceil((returnAt.getTime() - pickupAt.getTime()) / 86_400_000)) : 0;
-  const rateUsd = product && days > 0 ? getEffectiveRate(product, days) : null;
-  // The server's formula (shared rentalForLine): rounded-up daily rate, rental cap.
+  const weekly = rentalModeOf(product) === 'weekly';
+  const weeksOk = !weekly || isWholeWeeks(days);
+  const rateUsd = product && days > 0 && !weekly ? getEffectiveRate(product, days) : null;
+  // The server's formula (shared rentalForLine): rounded-up rate, monotonic guard, cap;
+  // weekly = whole weeks at the price per week.
   const rental = product && days > 0 && exchangeRate != null
-    ? rentalForLine({ product, days, quantity, exchangeRate, capPct })
+    ? rentalForLine({ product, days, quantity, exchangeRate, capPct, minWeekUsd })
     : null;
   const rateLak = rental?.pricePerDay ?? null;
   const subtotal = rental?.subtotal ?? 0;
@@ -183,7 +187,7 @@ export default function BookingNewScreen() {
     : !returnTime ? c.cta.selectReturn
     : !agreed ? c.cta.acceptTerms
     : c.cta.confirm;
-  const ready = returnValid && rateLak != null && availableStock > 0 && quantity >= 1 && agreed && !bookingHold;
+  const ready = returnValid && weeksOk && rateLak != null && availableStock > 0 && quantity >= 1 && agreed && !bookingHold;
 
   // ── Confirm: business document → ID step → phone → createBooking ─────────────
   const confirm = async (opts: { idCheckAtCounter?: boolean; idJustAdded?: boolean } = {}) => {
@@ -253,10 +257,14 @@ export default function BookingNewScreen() {
     );
   }
 
-  const minUsd = getMinPrice(product);
-  const fromLabel = minUsd != null && exchangeRate != null ? c.fromPerDay(toLak(minUsd, exchangeRate).toLocaleString('en-US')) : undefined;
+  const headline = displayPrice(product, minWeekUsd);
+  const fromLabel = headline != null && exchangeRate != null
+    ? (headline.unit === 'week' ? c.perWeek : c.fromPerDay)(toLak(headline.usd, exchangeRate).toLocaleString('en-US'))
+    : undefined;
   const datesLabel = startDate && endDate ? `${fmtDay(startDate)} → ${fmtDay(endDate)}` : startDate ? `${fmtDay(startDate)} → ${c.selectReturn}` : null;
-  const whenError = pickupAt && returnAt && !returnValid ? c.returnAfterPickup : returnValid && rateLak == null ? c.unpriced : null;
+  const whenError = pickupAt && returnAt && !returnValid ? c.returnAfterPickup
+    : returnValid && !weeksOk ? c.wholeWeeks(pickupTime ?? '')
+    : returnValid && rateLak == null ? c.unpriced : null;
 
   return (
     <KeyboardAvoidingView style={[s.root, { paddingTop: screen.top }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -295,7 +303,13 @@ export default function BookingNewScreen() {
 
         {days > 0 && rateLak != null && (
           <TotalCard
-            lines={[{ label: c.dayLine(days, rateLak.toLocaleString('en-US'), quantity), value: subtotal, note: rental?.capped ? rentalCapNote(rental.capPct) : undefined }]}
+            lines={[{
+              label: rental?.unit === 'week' && rental.weeks != null && rental.pricePerWeek != null
+                ? c.weekLine(rental.weeks, rental.pricePerWeek.toLocaleString('en-US'), quantity)
+                : c.dayLine(days, rateLak.toLocaleString('en-US'), quantity),
+              value: subtotal,
+              note: rental?.capped ? rentalCapNote(rental.capPct) : undefined,
+            }]}
             discountRows={discountChoice.rows}
             promoField={discountChoice.promoField}
             vat={vat}
@@ -333,6 +347,7 @@ export default function BookingNewScreen() {
         endDate={endDate}
         onChangeRange={(st, en) => { setStartDate(st); setEndDate(en); if (st && en) setSheet(null); }}
         timeSlots={timeSlots}
+        weekly={weekly}
       />
       <SlotSheet
         visible={sheet === 'pickup'}

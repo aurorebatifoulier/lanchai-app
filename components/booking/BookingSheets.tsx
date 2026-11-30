@@ -32,9 +32,11 @@ function Sheet({ visible, title, sub, onClose, children }: {
   );
 }
 
-export function DatesSheet({ visible, onClose, productId, totalStock, startDate, endDate, onChangeRange, timeSlots }: {
+export function DatesSheet({ visible, onClose, productId, totalStock, startDate, endDate, onChangeRange, timeSlots, weekly }: {
   visible: boolean; onClose: () => void; productId: string; totalStock: number;
   startDate: Date | null; endDate: Date | null; onChangeRange: (s: Date | null, e: Date | null) => void; timeSlots: string[];
+  /** Weekly product: return day 1, 2, 3… weeks after the start. */
+  weekly?: boolean;
 }) {
   return (
     <Sheet visible={visible} title="Select dates" onClose={onClose}>
@@ -45,6 +47,7 @@ export function DatesSheet({ visible, onClose, productId, totalStock, startDate,
         endDate={endDate}
         onChangeRange={onChangeRange}
         timeSlots={timeSlots}
+        weekly={weekly}
       />
     </Sheet>
   );

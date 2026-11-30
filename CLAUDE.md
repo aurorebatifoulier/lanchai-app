@@ -1741,15 +1741,41 @@ a snapshot indefinitely).
   `rentalCapped: true` + `rentalCapPct`; `rentalCapNote()` ("Capped at 60% of the item's
   value") shows under it in the app, the booking email and the agreement (template .7).
   App hook: `useRentalCapPct()` (`lib/exchangeRate.ts`, the default while loading).
-- **Minimum price — 1 USD a day on EVERY tier (2026-11-30).** `MIN_PRICE_PER_DAY_USD`
-  (`functions/src/shared/pricing.ts`, re-exported by `utils/pricing.ts`) is the one value.
-  `tierProblems()` = the form rule (each FILLED tier ≥ the minimum and ≤ the shorter filled
-  tiers; an empty tier = use the shorter one; 1–2 days required) — the admin product form
-  shows it inline and can't save. `raiseToMinimum()` = the catalogue import (tier below →
-  1.00, "raised to minimum" in import-review.csv). Safety net: `getEffectiveRate()` /
-  `getMinPrice()` never return less than the minimum, so `priceLine` → `createReservations`
-  (and every preview) never charge below 1 USD a day even with a wrong price in Firestore.
-  No Firestore rule enforces it (the form + the charge floor are enough).
+- **Price floors + "a longer rental never costs less" (2026-11-30) — `functions/src/shared/pricing.ts`.**
+  `MIN_PRICE_PER_DAY_USD` = 2 for the 1–2 day tier, `MIN_PRICE_LONG_TIERS_USD` = 1 for the
+  longer tiers (`minFor(field)`); `tierUsd(product, field)` = a tier as DISPLAYED and
+  CHARGED (raised to its floor; stored prices are never changed). `getEffectiveRate()` /
+  `getMinPrice()` use it (the floor of the tier actually used, even when an empty tier falls
+  back to a shorter one). Every display of a tier goes through `tierUsd` (product page cells,
+  Home budget / weekend, admin list). `tierProblems()` = the admin form rule (each filled tier
+  ≥ its floor and ≤ the shorter filled tiers; 1–2 days required). `raiseToMinimum()` = the
+  catalogue import ("raised to minimum" in import-review.csv). **Monotonic guard** in
+  `rentalForLine()` (daily): the total for N days is at least the total at each previous tier's
+  last day (`TIER_BOUNDARY_DAYS` 2, 6, 13, 29 — LAK-rounded rates), × quantity, BEFORE the 60%
+  cap (which still wins); `floorApplied` flags it. `boundaryTotalsUsd()` = the admin form
+  preview "Totals at tier boundaries" (2→3, 6→7, 13→14, 29→30 days, USD).
+- **Weekly products (books, 2026-11-30).** `products.rentalMode: 'weekly'` (absent = daily) +
+  `pricePerWeek` (USD; the daily tiers are kept but ignored). Booked in WHOLE WEEKS only
+  (`isWholeWeeks(billableDays)` — 7, 14, 21…): `rentalForLine` returns null otherwise,
+  `createReservations` refuses `whole-weeks`. Price = `weekUsd()` (≥ `minPricePerWeekOf(config/
+  pricing)` — `minPricePerWeekUsd`, default `DEFAULT_MIN_PRICE_PER_WEEK_USD` 1, Shop settings →
+  Money → Weekly minimum; app hook `useMinPricePerWeek()`, read once per session) rounded up ×
+  weeks × qty, then the cap. Frozen: `rentalMode: 'weekly'`, `pricePerWeek` (LAK),
+  `durationWeeks`, and `pricePerDay` = week ÷ 7 rounded up = the late-fee base (Terms §9
+  unchanged). Displays: `displayPrice()` ("X / day" or "X / week": cards, sticky bar, quick
+  add, admin list), product page = one "1 week" cell ("Rented by the week"), totals
+  `weekLine` "2 weeks × X LAK" (booking, checkout, email, agreement template .8);
+  `dailyEquivalentUsd()` (week ÷ 7) for price sorts and "Under X a day". Calendars
+  (`DateRangeCalendar` / `DateRangePicker` / `DatesSheet` `weekly` prop): the return day must be
+  1, 2, 3… weeks after the start (other days faded; tapping one restarts); a return TIME after
+  the pick-up time on the last day = not whole weeks → inline error, confirm disabled. Quick
+  add: "1 week" shortcut instead of weekend / tomorrow. Explore: "Available now" checks 7 days
+  for weekly products (`oneWeekFrom`), "Free this weekend" (chip + Home) excludes them, the
+  bag's "Free {dates}" only when those dates are whole weeks. Bag: "Rented by the week —
+  change the dates" signal, excluded from checkout. **Packs**: a pack with ANY weekly item is
+  booked in whole weeks and priced per week (pack page + Home tile on 7 days, "Weekly pack"
+  chip in Admin → Collections); `packDiscount` unchanged. Existing reservations are frozen —
+  untouched; old docs without `rentalMode` read as daily.
 - **Catalogue import (2026-11-30) — built, NOT run.** One-time owner script: logic
   `functions/scripts/catalogueImport.ts`, renter copy `functions/scripts/catalogueCopy.ts`
   (name / shortDesc / description / perfectFor / keyFeatures / goodToKnow / keywords written by hand per product, keyed

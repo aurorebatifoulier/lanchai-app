@@ -11,7 +11,8 @@ import { productSignal } from '@/lib/productSignal';
 import type { GridAvailability } from '@/utils/availability';
 import type { Product } from '@/lib/mockData';
 import type { LoyaltyTier } from '@/lib/firestore';
-import { getMinPrice } from '@/utils/pricing';
+import { displayPrice } from '@/utils/pricing';
+import { useMinPricePerWeek } from '@/lib/exchangeRate';
 import { toLak } from '@/utils/currency';
 import { getProductAccessState } from '@/utils/productAccess';
 import PressScale from '@/components/PressScale';
@@ -38,7 +39,7 @@ function ProductRailCard({
   /** gridAvailability() — the signal line says "Back on …" when not free today. */
   availability?: GridAvailability;
 }) {
-  const minPrice = getMinPrice(product);
+  const price = displayPrice(product, useMinPricePerWeek());
   const access = getProductAccessState(product, userTier);
   const badge: { label: string; icon?: 'award'; dark: boolean } | null =
     access.badgeLabel ? { label: access.badgeLabel, dark: access.badgeTone !== 'unlocked' } :
@@ -64,8 +65,8 @@ function ProductRailCard({
       <View style={s.body}>
         <Text style={s.name} numberOfLines={2}>{product.name}</Text>
         {/* Price on ONE full-width line; the "+" sits bottom-right, level with the proof line. */}
-        {minPrice != null && exchangeRate != null
-          ? <Text style={s.price} numberOfLines={1}>{toLak(minPrice, exchangeRate).toLocaleString('en-US')} LAK / day</Text>
+        {price != null && exchangeRate != null
+          ? <Text style={s.price} numberOfLines={1}>{toLak(price.usd, exchangeRate).toLocaleString('en-US')} LAK / {price.unit}</Text>
           : <Text style={[s.price, s.priceMissing]} numberOfLines={1}>Price not set</Text>}
         <View style={quickAdd && onQuickAdd ? s.withQuickAdd : undefined}>
           <SignalLine signal={productSignal(product, { compact: true })} />

@@ -21,7 +21,7 @@ import {
 import { db } from '@/lib/firebase';
 import { COLORS } from '@/constants/Colors';
 import { DEFAULT_VAT_PERCENT, type PricingConfig } from '@/lib/exchangeRate';
-import { rentalCapPctOf, DEFAULT_RENTAL_CAP_PCT } from '@/utils/pricing';
+import { rentalCapPctOf, DEFAULT_RENTAL_CAP_PCT, minPricePerWeekOf, DEFAULT_MIN_PRICE_PER_WEEK_USD } from '@/utils/pricing';
 import { needsRateConfirm, rateChangePct } from '@/utils/rateChange';
 import { ConfirmBox } from '@/components/ConfirmBox';
 
@@ -47,7 +47,7 @@ function RateEditor({
   displayLabel: string;
   placeholder: string;
   rate: number | undefined;
-  unit?: 'lak' | 'percent';
+  unit?: 'lak' | 'percent' | 'usdWeek';
   updatedAt: Timestamp | undefined;
   rateInput: string;
   onChangeRateInput: (t: string) => void;
@@ -70,7 +70,9 @@ function RateEditor({
       {!showInput ? (
         <>
           <Text style={s.rateDisplay}>
-            {unit === 'percent' ? `${displayLabel}: ${rate}%` : `${displayLabel} = ${rate!.toLocaleString('en-US')} LAK`}
+            {unit === 'percent' ? `${displayLabel}: ${rate}%`
+              : unit === 'usdWeek' ? `${rate} USD per week`
+              : `${displayLabel} = ${rate!.toLocaleString('en-US')} LAK`}
           </Text>
           <Text style={s.updatedNote}>Updated {fmtDate(updatedAt)}</Text>
 
@@ -210,6 +212,12 @@ export default function ExchangeRateSection({ onDirtyChange }: { onDirtyChange?:
   const [capSaving, setCapSaving] = useState(false);
   const [capSaveError, setCapSaveError] = useState<string | null>(null);
   const [capSaved, setCapSaved] = useState(false);
+  // Weekly products' minimum price per week (config/pricing.minPricePerWeekUsd, default 1 USD).
+  const [weekMinInput, setWeekMinInput] = useState('');
+  const [weekMinEditing, setWeekMinEditing] = useState(false);
+  const [weekMinSaving, setWeekMinSaving] = useState(false);
+  const [weekMinError, setWeekMinError] = useState<string | null>(null);
+  const [weekMinSaved, setWeekMinSaved] = useState(false);
   const [vatRateInput, setVatRateInput] = useState('');
   const [vatEditing, setVatEditing] = useState(false);
   const [vatSaving, setVatSaving] = useState(false);
@@ -255,7 +263,8 @@ export default function ExchangeRateSection({ onDirtyChange }: { onDirtyChange?:
     differs(editing || !config?.exchangeRate, rateInput, config?.exchangeRate)
     || differs(thbEditing || config?.thbToLakRate == null, thbRateInput, config?.thbToLakRate)
     || differs(vatEditing || config?.vatPercent == null, vatRateInput, config?.vatPercent)
-    || differs(capEditing, capInput, rentalCapPctOf(config)));
+    || differs(capEditing, capInput, rentalCapPctOf(config))
+    || differs(weekMinEditing, weekMinInput, minPricePerWeekOf(config)));
   useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
 
   const parsedRate = parseFloat(rateInput);
@@ -396,6 +405,22 @@ export default function ExchangeRateSection({ onDirtyChange }: { onDirtyChange?:
       setCapSaving(false);
     }
   }, [capInput]);
+
+  const handleSaveWeekMin = useCallback(async () => {
+    const v = Number(weekMinInput.replace(',', '.'));
+    if (!Number.isFinite(v) || v <= 0 || v > 100) { setWeekMinError('Enter an amount in USD, more than 0.'); return; }
+    setWeekMinSaving(true);
+    try {
+      await setDoc(doc(db, 'config', 'pricing'), { minPricePerWeekUsd: v, updatedAt: serverTimestamp() }, { merge: true });
+      setConfig(prev => ({ ...(prev ?? {}), minPricePerWeekUsd: v } as PricingConfig));
+      setWeekMinEditing(false);
+      setWeekMinSaved(true);
+    } catch {
+      setWeekMinError('Failed to save. Please try again.');
+    } finally {
+      setWeekMinSaving(false);
+    }
+  }, [weekMinInput]);
 
   const bigPct = bigChange ? rateChangePct(bigChange.from, bigChange.to) : null;
   return (
@@ -547,6 +572,32 @@ export default function ExchangeRateSection({ onDirtyChange }: { onDirtyChange?:
               saveError={capSaveError}
               saved={capSaved}
               successMessage="Rental cap updated."
+            />
+          </View>
+        )}
+
+        {!loading && (
+          <View style={s.thbSection}>
+            <Text style={s.sectionLabel}>Weekly minimum</Text>
+            <Text style={s.updatedNote}>
+              {'Lowest price per week for items rented by the week (e.g. books). Daily items keep their own minimum (2 USD a day for 1–2 days, 1 USD longer).'}
+            </Text>
+            <RateEditor
+              displayLabel="1 USD"
+              placeholder={`e.g. ${DEFAULT_MIN_PRICE_PER_WEEK_USD}`}
+              rate={minPricePerWeekOf(config)}
+              unit="usdWeek"
+              updatedAt={config?.updatedAt}
+              rateInput={weekMinInput}
+              onChangeRateInput={t => { setWeekMinInput(t); setWeekMinError(null); }}
+              editing={weekMinEditing}
+              onStartEdit={() => { setWeekMinEditing(true); setWeekMinSaved(false); setWeekMinInput(String(minPricePerWeekOf(config))); }}
+              onCancelEdit={() => { setWeekMinEditing(false); setWeekMinError(null); }}
+              onSave={handleSaveWeekMin}
+              saving={weekMinSaving}
+              saveError={weekMinError}
+              saved={weekMinSaved}
+              successMessage="Weekly minimum updated."
             />
           </View>
         )}

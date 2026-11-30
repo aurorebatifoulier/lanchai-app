@@ -25,12 +25,25 @@ describe('prices are server-computed', () => {
     assert.equal(res.renterId, UID.A);
     assert.match(res.pickupLabel, /· 10:00$/);            // Vientiane time label
   });
-  test('a day rate below the 1 USD minimum in the database is charged 1 USD a day', async () => {
+  test('floors (2 USD for 1–2 days, 1 USD longer) and "a longer rental never costs less" on the server', async () => {
     await db().doc('products/kayak').update({ pricePerDay: 0.33, price3to6: 0.28, price7to13: 0.24, price14to29: 0.22, price30plus: 0.19 });
-    const r = await book(UID.A, [line('kayak', 3, 2)]);
+    const two = (await db().doc(`reservations/${(await book(UID.A, [line('kayak', 2, 1)])).reservationIds[0]}`).get()).data()!;
+    assert.equal(two.pricePerDay, 2 * RATE);              // 1–2 days: 2 USD floor, not 0.33
+    assert.equal(two.subtotal, 2 * RATE * 2);
+    const three = (await db().doc(`reservations/${(await book(UID.B, [line('kayak', 3, 2)])).reservationIds[0]}`).get()).data()!;
+    assert.equal(three.pricePerDay, 1 * RATE);            // 3–6 days: 1 USD floor
+    assert.equal(three.subtotal, 2 * RATE * 2 * 2, '3 days never cost less than 2 days (4 USD), × 2');
+  });
+  test('weekly product: whole weeks only, price per week frozen, minimum from config, week ÷ 7 for late fees', async () => {
+    await db().doc('products/kayak').update({ rentalMode: 'weekly', pricePerWeek: 3 });
+    await rejects(book(UID.A, [line('kayak', 10, 1)]), 'failed-precondition', 'whole-weeks');
+    const r = await book(UID.A, [line('kayak', 14, 1)]);
     const res = (await db().doc(`reservations/${r.reservationIds[0]}`).get()).data()!;
-    assert.equal(res.pricePerDay, 1 * RATE);              // MIN_PRICE_PER_DAY_USD, not 0.28 USD
-    assert.equal(res.subtotal, 1 * RATE * 3 * 2);
+    assert.deepEqual([res.rentalMode, res.durationWeeks, res.pricePerWeek, res.subtotal], ['weekly', 2, 3 * RATE, 2 * 3 * RATE]);
+    assert.equal(res.pricePerDay, 10_000, 'late-fee base: 3 USD ÷ 7 = 8,571 LAK → 10,000');
+    await db().doc('config/pricing').update({ minPricePerWeekUsd: 5 });
+    const r2 = await book(UID.B, [line('kayak', 7, 1)]);
+    assert.equal((await db().doc(`reservations/${r2.reservationIds[0]}`).get()).get('pricePerWeek'), 5 * RATE, 'weekly minimum from config');
   });
   test('rental capped at config/pricing.rentalCapPct of the value × quantity, frozen on the booking', async () => {
     await db().doc('products/kayak').update({ retailPrice: 20 });   // 60% = 12 USD = 240,000 LAK

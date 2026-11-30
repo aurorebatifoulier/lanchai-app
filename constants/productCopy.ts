@@ -33,6 +33,10 @@ export const PRODUCT_COPY = {
     title: 'The longer, the cheaper',
     sub: 'Price per day, applied automatically.',
     week: 'A full week: ',
+    /** Weekly products (books). */
+    weeklyTitle: 'Rented by the week',
+    weeklySub: 'Booked in whole weeks: 1, 2, 3… weeks.',
+    oneWeek: '1 week',
     weekUnit: ' LAK.',
     vat: (pct: number) => `Prices include VAT (${pct}%).`,
     notSet: "Pricing for this item hasn't been set yet. Check back soon.",
@@ -83,6 +87,7 @@ export const PRODUCT_COPY = {
   bar: {
     from: 'From',
     perDay: ' / day',
+    perWeek: ' / week',
     rent: 'Rent it',
     restricted: 'Access restricted',
     comingSoon: 'Coming soon',

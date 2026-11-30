@@ -49,6 +49,10 @@ export interface ResData extends ReceiptInput {
   subtotal: number;
   /** Set when the rental was capped (shared rentalForLine) — the % of the item's value. */
   rentalCapPct?: number | null;
+  /** Weekly booking (books): LAK per week + weeks. */
+  rentalMode?: 'daily' | 'weekly' | null;
+  pricePerWeek?: number | null;
+  durationWeeks?: number | null;
   couponApplied?: { percent: number; discountAmount: number } | null;
   promoApplied?: { code: string; discountAmount: number } | null;
   packApplied?: { title: string; percent: number; discountAmount: number; removedAt?: unknown } | null;
@@ -114,7 +118,10 @@ function itemsCard(items: ResData[], opts: { prices?: boolean; vatPercent?: numb
   }
   for (const r of items) {
     if (opts.prices) {
-      const priceDetail = `${fmtLak(r.pricePerDay)} × ${plural(r.durationDays, 'day')} × ${r.quantity}${r.rentalCapPct ? ` · ${rentalCapNote(r.rentalCapPct).toLowerCase()}` : ''}`;
+      const rate = r.rentalMode === 'weekly' && r.pricePerWeek && r.durationWeeks
+        ? `${fmtLak(r.pricePerWeek)} × ${plural(r.durationWeeks, 'week')}`
+        : `${fmtLak(r.pricePerDay)} × ${plural(r.durationDays, 'day')}`;
+      const priceDetail = `${rate} × ${r.quantity}${r.rentalCapPct ? ` · ${rentalCapNote(r.rentalCapPct).toLowerCase()}` : ''}`;
       inner.push({ type: 'line', name: r.productName, detail: same ? priceDetail : `${range(r)} · ${priceDetail}`, amount: fmtLak(r.subtotal) });
     } else {
       // Names only, compact: "Portable speaker × 2"; per-item dates only when they differ.

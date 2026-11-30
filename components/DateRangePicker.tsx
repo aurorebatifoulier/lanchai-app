@@ -17,6 +17,8 @@ import { getAvailableTimeSlots } from '@/utils/timeSlots';
 import DateRangeCalendar, { type PackCalendarItem } from '@/components/DateRangeCalendar';
 import PressScale from '@/components/PressScale';
 import { atVteSlot, vteDayToken, vteHHMM } from '@/lib/vteTime';
+import { isWholeWeeks } from '@/utils/pricing';
+import { BOOKING_COPY } from '@/constants/bookingCopy';
 
 const MONTHS = [
   'January','February','March','April','May','June',
@@ -44,6 +46,8 @@ export interface DateRangePickerProps {
   initialReturnAt?: Date | null;
   onClose: () => void;
   onConfirm: (pickupAt: Date, returnAt: Date) => void;
+  /** Weekly product / pack: whole weeks only (7, 14, 21… billable days). */
+  weekly?: boolean;
 }
 
 export default function DateRangePicker({
@@ -55,6 +59,7 @@ export default function DateRangePicker({
   initialReturnAt = null,
   onClose,
   onConfirm,
+  weekly = false,
 }: DateRangePickerProps) {
   const insets = useSafeAreaInsets();
   const shop   = useShopInfo();
@@ -84,7 +89,8 @@ export default function DateRangePicker({
   const billableDays   = pickupDateTime && returnDateTime && isReturnValid
     ? Math.max(1, Math.ceil((returnDateTime.getTime() - pickupDateTime.getTime()) / (1000 * 60 * 60 * 24)))
     : 0;
-  const canConfirm = !!startDate && !!endDate && !!pickupTime && !!returnTime && isReturnValid;
+  const wholeWeeksOk = !weekly || isWholeWeeks(billableDays);
+  const canConfirm = !!startDate && !!endDate && !!pickupTime && !!returnTime && isReturnValid && wholeWeeksOk;
 
   // ── Page opener ───────────────────────────────────────────────────────────
   const openDates = () => setPage('dates');
@@ -122,6 +128,7 @@ export default function DateRangePicker({
         endDate={endDate}
         onChangeRange={handleChangeRange}
         timeSlots={timeSlots}
+        weekly={weekly}
       />
     </>
   );
@@ -227,11 +234,16 @@ export default function DateRangePicker({
       </View>
 
       {pickupDateTime && returnDateTime && (
-        isReturnValid ? (
+        isReturnValid && !wholeWeeksOk ? (
+          <View style={s.returnError}>
+            <Feather name="alert-circle" size={13} color={COLORS.danger} />
+            <Text style={s.returnErrorText}>{BOOKING_COPY.wholeWeeks(pickupTime ?? '')}</Text>
+          </View>
+        ) : isReturnValid ? (
           <View style={s.durationChip}>
             <Feather name="clock" size={13} color={SHADES.carbon} />
             <Text style={s.durationText}>
-              {billableDays} day{billableDays !== 1 ? 's' : ''}
+              {weekly ? BOOKING_COPY.weeks(billableDays / 7) : `${billableDays} day${billableDays !== 1 ? 's' : ''}`}
             </Text>
           </View>
         ) : (

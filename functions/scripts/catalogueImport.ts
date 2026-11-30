@@ -7,7 +7,8 @@
 // exists is NEVER overwritten (the admin may have edited anything): a re-run only fills
 // FILL_IF_EMPTY fields (perfectFor, keyFeatures) that are still empty on it.
 // Money stays in USD exactly as in the xlsx (rounded to the cent) — Product prices are USD —
-// except that a tier below MIN_PRICE_PER_DAY_USD (1 USD) is raised to it ("raised to minimum").
+// except that a tier below its floor (2 USD for 1–2 days, 1 USD for longer tiers —
+// shared/pricing.ts) is raised to it ("raised to minimum").
 // deposit = the TOURIST (100 %) column; the resident deposit is computed by the app
 // (depositPercentFor + config/loyalty.depositPercentByType).
 // Renter copy (name, shortDesc, description, perfectFor, keyFeatures, goodToKnow, keywords) comes from
@@ -18,7 +19,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync, statSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { CATEGORY_CONFIG } from '../src/shared/categories';
-import { MIN_PRICE_PER_DAY_USD, raiseToMinimum, tierProblems } from '../src/shared/pricing';
+import { raiseToMinimum, tierProblems } from '../src/shared/pricing';
 import { CATALOGUE_COPY, type ProductCopy } from './catalogueCopy';
 
 // ── Ids ──────────────────────────────────────────────────────────────────────────
@@ -365,9 +366,9 @@ export function buildProduct(sheet: Sheet, ids: string[], rows: ParcRow[], allRo
   if (!copy) issues.push('copy to write (catalogueCopy.ts)');
   if (photos.length < 2) issues.push(`${photos.length} photo${photos.length === 1 ? '' : 's'} (2+ recommended)`);
 
-  // Minimum 1 USD a day on every tier (shared/pricing.ts), then the tiers must not increase.
+  // Floors per tier (shared/pricing.ts: 2 USD for 1–2 days, 1 USD longer), then the tiers must not increase.
   const { tiers, raised } = raiseToMinimum(money.tiers.map(cents));
-  if (raised.length) issues.push(`raised to minimum: ${raised.map(r => `${r.label} ${r.from.toFixed(2)}→${MIN_PRICE_PER_DAY_USD.toFixed(2)}`).join(', ')}`);
+  if (raised.length) issues.push(`raised to minimum: ${raised.map(r => `${r.label} ${r.from.toFixed(2)}→${r.to.toFixed(2)}`).join(', ')}`);
   const tierIssues = tierProblems(tiers).filter((x): x is string => !!x);
   if (tierIssues.length) issues.push(`tiers not decreasing: ${tiers.join(' / ')}`);
 

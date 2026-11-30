@@ -13,10 +13,10 @@ import { useRequireAccount } from '@/components/auth/GuestGate';
 import { useAuth } from '@/contexts/AuthContext';
 import { addToBag } from '@/lib/bag';
 import { shadeOf, toPack, type CollectionDoc } from '@/lib/collections';
-import { useExchangeRate, useRentalCapPct } from '@/lib/exchangeRate';
+import { useExchangeRate, useRentalCapPct, useMinPricePerWeek } from '@/lib/exchangeRate';
 import { useLoyaltyConfig, depositPercentFor } from '@/lib/loyalty';
 import type { Product } from '@/lib/mockData';
-import { billableDaysFromDates, depositForLine, fmtReservationLabel, rentalForLine } from '@/utils/pricing';
+import { billableDaysFromDates, depositForLine, fmtReservationLabel, rentalForLine, rentalModeOf } from '@/utils/pricing';
 import { fetchOccupancy, effectiveStock } from '@/utils/availability';
 import { freeForWindow } from '@/lib/exploreWindows';
 import { productThumb } from '@/utils/productImage';
@@ -44,6 +44,10 @@ export default function PackScreen({ pack, products, profile }: {
   const requireAccount = useRequireAccount();
   const exchangeRate = useExchangeRate();
   const capPct = useRentalCapPct();
+  const minWeekUsd = useMinPricePerWeek();
+  // A pack with ANY weekly item (books) is booked in whole weeks and priced per week.
+  const weeklyPack = pack.items.some(it => rentalModeOf(products.find(x => x.id === it.productId)) === 'weekly');
+  const unitDays = weeklyPack ? 7 : 1;
   const loyaltyConfig = useLoyaltyConfig();
   const depositPct = depositPercentFor(profile?.customerType as never, profile?.loyaltyTier as never, loyaltyConfig);
   const pct = toPack(pack).discountPct;
@@ -61,28 +65,32 @@ export default function PackScreen({ pack, products, profile }: {
   const rows = useMemo(() => pack.items.flatMap(it => {
     const p = products.find(x => x.id === it.productId);
     if (!p) return [];
-    const days = win ? billableDaysFromDates(win.pickupAt, win.returnAt) : 1;
-    // The server's formula (shared rentalForLine): rounded-up daily rate + rental cap.
-    const rental = exchangeRate != null ? rentalForLine({ product: p, days, quantity: it.qty, exchangeRate, capPct }) : null;
+    const days = win ? billableDaysFromDates(win.pickupAt, win.returnAt) : unitDays;
+    // The server's formula (shared rentalForLine): rounded-up rate, guard, cap; weekly = whole weeks.
+    const rental = exchangeRate != null ? rentalForLine({ product: p, days, quantity: it.qty, exchangeRate, capPct, minWeekUsd }) : null;
+    // Item line: its own unit — a weekly item "/ week", a daily one "/ day".
+    const weeklyItem = rentalModeOf(p) === 'weekly';
+    const unitRental = exchangeRate != null ? rentalForLine({ product: p, days: weeklyItem ? 7 : 1, quantity: 1, exchangeRate, capPct, minWeekUsd }) : null;
     return [{
-      product: p, qty: it.qty, perDay: rental?.pricePerDay ?? null,
+      product: p, qty: it.qty, weeklyItem,
+      perDay: unitRental ? (weeklyItem ? unitRental.pricePerWeek : unitRental.pricePerDay) : null,
       subtotal: rental?.subtotal ?? null,
       deposit: exchangeRate != null ? depositForLine(p.deposit, exchangeRate, depositPct, it.qty).deposit : null,
     }];
-  }), [pack.items, products, win, exchangeRate, depositPct, capPct]);
+  }), [pack.items, products, win, exchangeRate, depositPct, capPct, minWeekUsd, unitDays]);
 
   const priced = rows.every(r => r.subtotal != null);
   const total = rows.reduce((s, r) => s + (r.subtotal ?? 0), 0);
   // Same shared rule as the server: the whole pack on one window.
   const packTotal = useMemo(() => {
     if (!priced) return null;
-    const at = win ?? { pickupAt: new Date(0), returnAt: new Date(86_400_000) };
+    const at = win ?? { pickupAt: new Date(0), returnAt: new Date(unitDays * 86_400_000) };
     const r = packDiscount({ ...toPack(pack), activeFromMs: null, activeToMs: null, published: true }, rows.map(x => ({
       productId: x.product.id, pickupAtMs: at.pickupAt.getTime(), returnAtMs: at.returnAt.getTime(),
       quantity: x.qty, subtotal: x.subtotal ?? 0,
     })), Date.now());
     return r.ok ? total - r.total : total;
-  }, [priced, win, pack, rows, total]);
+  }, [priced, win, pack, rows, total, unitDays]);
 
   // Calendar: a day is free for the pack only if EVERY item has its full quantity free.
   const calendarItems = useMemo(() => rows.map(r => ({
@@ -156,7 +164,7 @@ export default function PackScreen({ pack, products, profile }: {
               <View style={{ flex: 1 }}>
                 <Text style={UI.title} numberOfLines={2}>{r.product.name}</Text>
                 <Text style={UI.small}>
-                  {`${P.qty(r.qty)} · ${r.perDay != null ? P.perDay(n(r.perDay)) : '—'}`}
+                  {`${P.qty(r.qty)} · ${r.perDay != null ? (r.weeklyItem ? P.perWeek : P.perDay)(n(r.perDay)) : '—'}`}
                 </Text>
                 {ok != null && (
                   <Text style={[s.avail, { color: ok ? SHADES.carbonMuted : SHADES.amberText }]}>{ok ? P.free : P.notFree}</Text>
@@ -175,7 +183,7 @@ export default function PackScreen({ pack, products, profile }: {
           <Text style={UI.small}>{P.addingOnly(shown.length, rows.length)}</Text>
         )}
         <View style={s.line}>
-          <Text style={UI.body}>{win ? P.total : P.totalPerDay}</Text>
+          <Text style={UI.body}>{win ? P.total : weeklyPack ? P.totalPerWeek : P.totalPerDay}</Text>
           <Text style={[UI.body, showPackPrice && s.struck]}>{priced ? `${n(shownTotal)} LAK` : '—'}</Text>
         </View>
         {free && !allFree && (
@@ -183,7 +191,7 @@ export default function PackScreen({ pack, products, profile }: {
         )}
         {showPackPrice && (
           <View style={s.line}>
-            <Text style={UI.title}>{win ? P.packPrice(pct) : P.packPricePerDay(pct)}</Text>
+            <Text style={UI.title}>{win ? P.packPrice(pct) : weeklyPack ? P.packPricePerWeek(pct) : P.packPricePerDay(pct)}</Text>
             <Text style={UI.title}>{`${n(packTotal!)} LAK`}</Text>
           </View>
         )}
@@ -233,6 +241,7 @@ export default function PackScreen({ pack, products, profile }: {
         initialReturnAt={win?.returnAt ?? null}
         onClose={() => setPickerOpen(false)}
         onConfirm={onDates}
+        weekly={weeklyPack}
       />
     </ScrollView>
   );

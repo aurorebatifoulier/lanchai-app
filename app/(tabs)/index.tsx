@@ -54,9 +54,8 @@ import { useMyLoyalty } from '@/lib/loyaltyUi';
 import { getPublishedCollections, getAllCollections, isCollectionActive, isPackVisible, type CollectionDoc } from '@/lib/collections';
 import { PACK_COPY } from '@/constants/packCopy';
 import { productThumb } from '@/utils/productImage';
-import { getEffectiveRate } from '@/utils/pricing';
+import { dailyEquivalentUsd, rentalForLine, rentalModeOf } from '@/utils/pricing';
 import { packPrice } from '@/functions/src/shared/packs';
-import { toLak } from '@/utils/currency';
 import WhyRentSection from '@/components/WhyRentSection';
 import HeroCarousel from '@/components/home/HeroCarousel';
 import { HOME_BANNERS } from '@/constants/homeBanners';
@@ -69,7 +68,7 @@ import {
   getProducts, getFavorites, addFavorite, removeFavorite, getMyReservations, type RentalDoc, type LoyaltyTier,
 } from '@/lib/firestore';
 import { CATEGORIES, type Product } from '@/lib/mockData';
-import { useExchangeRate } from '@/lib/exchangeRate';
+import { useExchangeRate, useRentalCapPct, useMinPricePerWeek } from '@/lib/exchangeRate';
 import { cached, clearHomeCache, HOME_TTL } from '@/lib/homeCache';
 import { DEFAULT_REFERRAL_REWARD_POINTS, referralWelcomePercent } from '@/lib/loyalty';
 import { useQuickAdd } from '@/components/quickadd/QuickAddProvider';
@@ -95,6 +94,8 @@ export default function HomeScreen() {
   const router = useRouter();
   const { user, isAdmin, isGuest, hasAccount } = useAuth();
   const exchangeRate = useExchangeRate();
+  const capPct = useRentalCapPct();
+  const minWeekUsd = useMinPricePerWeek();
   const [products, setProducts] = useState<Product[]>([]);
   const [loadError, setLoadError] = useState(false);
   // Per-source "loaded" flags — each section waits only for its own data (skeletons).
@@ -277,15 +278,17 @@ export default function HomeScreen() {
   const packLine = useCallback((c: CollectionDoc) => {
     const units = c.items.reduce((sum, it) => sum + it.qty, 0);
     if (exchangeRate == null) return null;
-    const perDay: number[] = [];
+    // Same as the pack page: 1 day, or 1 week when ANY item is weekly (books).
+    const weeklyPack = c.items.some(it => rentalModeOf(productById.get(it.productId)) === 'weekly');
+    const subtotals: number[] = [];
     for (const it of c.items) {
       const p = productById.get(it.productId);
-      const rate = p ? getEffectiveRate(p, 1) : null;
-      if (rate == null) return null;
-      perDay.push(toLak(rate, exchangeRate) * it.qty);
+      const rental = p ? rentalForLine({ product: p, days: weeklyPack ? 7 : 1, quantity: it.qty, exchangeRate, capPct, minWeekUsd }) : null;
+      if (rental == null) return null;
+      subtotals.push(rental.subtotal);
     }
-    return PACK_COPY.tileLine(units, packPrice(perDay, c.packDiscountPct).toLocaleString('en-US'));
-  }, [productById, exchangeRate]);
+    return PACK_COPY.tileLine(units, packPrice(subtotals, c.packDiscountPct).toLocaleString('en-US'), weeklyPack ? 'week' : 'day');
+  }, [productById, exchangeRate, capPct, minWeekUsd]);
   const pickup = useMemo(() => nextPickup(reservations), [reservations]);
   const returnedCount = useMemo(() => reservations.filter(r => r.status === 'returned').length, [reservations]);
   const rentAgain = useMemo(() => rentAgainRows(reservations, products), [reservations, products]);
@@ -337,7 +340,7 @@ export default function HomeScreen() {
   const weekendShown = picked.weekend.length >= 3 ? picked.weekend
     : preview ? bookableByPopularity(products, userTier ?? null).slice(0, 8) : [];
   const budgetShown = picked.budget.length >= 2 ? picked.budget
-    : preview ? [...bookableByPopularity(products, userTier ?? null)].sort((a, b) => a.pricePerDay - b.pricePerDay).slice(0, 4) : [];
+    : preview ? [...bookableByPopularity(products, userTier ?? null)].sort((a, b) => dailyEquivalentUsd(a) - dailyEquivalentUsd(b)).slice(0, 4) : [];
 
   // Admin slides per placement (preview: drafts too). Hero: admin slides + built-in
   // banners in the admin order, never empty (lib/heroItems.ts).

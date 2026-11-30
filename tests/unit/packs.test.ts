@@ -6,7 +6,7 @@ import {
   type Pack, type PackLine, type OrderLineForPack,
 } from '../../functions/src/shared/packs';
 import { discountOf, orderDiscountOf } from '../../functions/src/shared/promo';
-import { priceLine } from '../../functions/src/shared/pricing';
+import { priceLine, rentalForLine, type PricedProduct } from '../../functions/src/shared/pricing';
 
 const NOW = Date.parse('2026-11-12T03:00:00Z');
 const P = Date.parse('2026-11-14T03:00:00Z');
@@ -119,4 +119,14 @@ test('packCancelImpact: one item cancelled → the others back to full price; wh
   // Already-active or cancelled lines are left as they are.
   const mixed = lines.map(l => (l.id === 'o_2' ? { ...l, status: 'active' } : l.id === 'o_3' ? { ...l, status: 'cancelled' } : l));
   assert.equal(packCancelImpact(mixed, ['o_1']), null);
+});
+
+test('weekly pack (a book inside): priced on 7 days, the discount rule unchanged', () => {
+  const U = 5_000; // 1 USD = 5,000 LAK exactly
+  const book: PricedProduct = { rentalMode: 'weekly', pricePerWeek: 1, pricePerDay: 0, price3to6: 0, price7to13: 0, price14to29: 0, price30plus: 0, deposit: 3 };
+  const lamp: PricedProduct = { pricePerDay: 3, price3to6: 2, price7to13: 1.5, price14to29: 1.2, price30plus: 1, deposit: 20 };
+  const week = [book, lamp].map(p => rentalForLine({ product: p, days: 7, quantity: 1, exchangeRate: U, capPct: 60 })!.subtotal);
+  assert.deepEqual(week, [5_000, 70_000], 'book: 1 week; lamp: 7 days × 1.5 USD (7,500 → 10,000 LAK a day)');
+  assert.equal(packPrice(week, 10), 67_500, '"{price} LAK / week" on the pack tile: 75,000 − 10%');
+  assert.equal(rentalForLine({ product: book, days: 10, quantity: 1, exchangeRate: U, capPct: 60 }), null, 'a weekly pack needs whole weeks');
 });

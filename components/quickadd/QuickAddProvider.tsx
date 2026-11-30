@@ -20,12 +20,12 @@ import { ProductThumb } from '@/components/home/ProductThumb';
 import { useAuth } from '@/contexts/AuthContext';
 import { addToBag } from '@/lib/bag';
 import { useShopInfo, getShopTimeSlots } from '@/lib/shop';
-import { useExchangeRate, useRentalCapPct } from '@/lib/exchangeRate';
+import { useExchangeRate, useRentalCapPct, useMinPricePerWeek } from '@/lib/exchangeRate';
 import { weekendWindow } from '@/lib/homeData';
 import type { Product } from '@/lib/mockData';
 import { fetchOccupancy, computeAvailableUnits, effectiveStock, nextAvailableDay, type OccupancyRecord } from '@/utils/availability';
 import { getAvailableTimeSlots } from '@/utils/timeSlots';
-import { billableDaysFromDates, depositForLine, rentalForLine, rentalCapNote } from '@/utils/pricing';
+import { billableDaysFromDates, depositForLine, rentalForLine, rentalCapNote, rentalModeOf, isWholeWeeks, displayPrice } from '@/utils/pricing';
 import { toLak } from '@/utils/currency';
 import { useRequireAccount } from '@/components/auth/GuestGate';
 import { atVteSlot, vteDayToken, vteHHMM, vteToday, addDays, sameDayToken } from '@/lib/vteTime';
@@ -133,6 +133,8 @@ function QuickAddSheet({ product, startOnPick, presetRange, presetWindow, onClos
   const slots = useMemo(() => getShopTimeSlots(shop), [shop]);
   const rate = useExchangeRate();
   const capPct = useRentalCapPct();
+  const minWeekUsd = useMinPricePerWeek();
+  const weekly = rentalModeOf(product) === 'weekly';
   const loyaltyConfig = useLoyaltyConfig();
   const loyalty = useMyLoyalty();
   const profile = loyalty.profile as { customerType?: string; loyaltyTier?: string } | null;
@@ -156,10 +158,15 @@ function QuickAddSheet({ product, startOnPick, presetRange, presetWindow, onClos
   // dates: first open slot of the pick-up day, or the bag's exact times).
   const windows = useMemo(() => {
     const available = (d: Date) => getAvailableTimeSlots(d, slots);
-    const wk = weekendWindow(new Date(), available);
+    // Weekly products (books): "1 week" from the first open slot (today, else tomorrow)
+    // replaces "This weekend"; no "Tomorrow" (1 day isn't a whole week).
+    const firstDay = available(vteToday())[0] ? vteToday() : addDays(vteToday(), 1);
+    const fSlot = available(firstDay)[0];
+    const oneWeek = fSlot ? { pickupAt: atSlot(firstDay, fSlot), returnAt: atSlot(addDays(firstDay, 7), fSlot) } : null;
+    const wk = weekly ? oneWeek : weekendWindow(new Date(), available);
     const t = addDays(vteToday(), 1);
     const tSlot = available(t)[0];
-    const tomorrow = tSlot ? { pickupAt: atSlot(t, tSlot), returnAt: atSlot(addDays(t, 1), tSlot) } : null;
+    const tomorrow = !weekly && tSlot ? { pickupAt: atSlot(t, tSlot), returnAt: atSlot(addDays(t, 1), tSlot) } : null;
     let pick: QWindow | null = null;
     if (range.start && range.end && presetWindow
       && sameDayToken(range.start, dayOf(presetWindow.pickupAt)) && sameDayToken(range.end, dayOf(presetWindow.returnAt))) {
@@ -173,7 +180,7 @@ function QuickAddSheet({ product, startOnPick, presetRange, presetWindow, onClos
       }
     }
     return { weekend: wk ? { pickupAt: wk.pickupAt, returnAt: wk.returnAt } : null, tomorrow, pick };
-  }, [slots, range, presetWindow]);
+  }, [slots, range, presetWindow, weekly]);
 
   const free = useCallback((w: QWindow | null) =>
     !!w && occ != null && computeAvailableUnits(occ, w.pickupAt, w.returnAt, stock) >= 1, [occ, stock]);
@@ -187,11 +194,11 @@ function QuickAddSheet({ product, startOnPick, presetRange, presetWindow, onClos
     if (presetRange) return; // dates already chosen (product page calendar / bag period)
     if (startOnPick) {
       const next = nextAvailableDay(occ, stock);
-      if (next instanceof Date) setRange({ start: next, end: addDays(next, 1) });
+      if (next instanceof Date) setRange({ start: next, end: addDays(next, weekly ? 7 : 1) });
       return;
     }
     if (!free(windows.weekend)) setChoice(free(windows.tomorrow) ? 'tomorrow' : 'pick');
-  }, [occ, free, windows, startOnPick, stock, presetRange]);
+  }, [occ, free, windows, startOnPick, stock, presetRange, weekly]);
 
   // New days (shortcut or calendar) → their default times; the renter can then change them.
   const base = windows[choice];
@@ -214,16 +221,18 @@ function QuickAddSheet({ product, startOnPick, presetRange, presetWindow, onClos
   const quantity = units > 0 ? Math.min(qty, units) : qty;
   const selFree = units >= 1;
   const days = sel ? billableDaysFromDates(sel.pickupAt, sel.returnAt) : 0;
-  // The server's formula (shared rentalForLine): rounded-up daily rate + rental cap.
-  const rental = sel && rate != null ? rentalForLine({ product, days, quantity, exchangeRate: rate, capPct }) : null;
+  // The server's formula (shared rentalForLine): rounded-up rate, guard, cap; weekly = whole weeks.
+  const weeksOk = !weekly || isWholeWeeks(days);
+  const rental = sel && rate != null ? rentalForLine({ product, days, quantity, exchangeRate: rate, capPct, minWeekUsd }) : null;
   const total = rental?.subtotal ?? null;
-  const priceDay = rate != null && product.pricePerDay > 0 ? toLak(product.pricePerDay, rate) : null;
+  const headline = displayPrice(product, minWeekUsd);
+  const priceDay = rate != null && headline != null ? toLak(headline.usd, rate) : null;
   const deposit = rate != null
     ? depositForLine(product.deposit, rate, depositPercentFor(profile?.customerType, profile?.loyaltyTier, loyaltyConfig), quantity)
     : null;
 
   const add = async () => {
-    if (!user || !sel || !selFree || saving) return;
+    if (!user || !sel || !selFree || !weeksOk || saving) return;
     setSaving(true);
     setError(null);
     try {
@@ -281,13 +290,13 @@ function QuickAddSheet({ product, startOnPick, presetRange, presetWindow, onClos
               <ProductThumb product={product} size={64} radius={16} />
               <View style={{ flex: 1 }}>
                 <Text style={s.name} numberOfLines={2}>{product.name}</Text>
-                {priceDay != null && <Text style={UI.subtitle}>{`${priceDay.toLocaleString('en-US')} LAK / day`}</Text>}
+                {priceDay != null && <Text style={UI.subtitle}>{`${priceDay.toLocaleString('en-US')} LAK / ${headline?.unit ?? 'day'}`}</Text>}
               </View>
             </View>
 
             <Text style={s.when}>{q.when}</Text>
             <View style={s.shortRow}>
-              {windows.weekend && shortcut('weekend', q.weekend(`${fmtDayShort(windows.weekend.pickupAt)} – ${fmtDayShort(windows.weekend.returnAt)}`), windows.weekend, q.notFreeWeekend)}
+              {windows.weekend && shortcut('weekend', (weekly ? q.oneWeek : q.weekend)(`${fmtDayShort(windows.weekend.pickupAt)} – ${fmtDayShort(windows.weekend.returnAt)}`), windows.weekend, weekly ? q.notFreeWeek : q.notFreeWeekend)}
               {windows.tomorrow && shortcut('tomorrow', q.tomorrow, windows.tomorrow, q.notFreeTomorrow)}
               {shortcut('pick', q.pickDates, null, q.pickDates, 'calendar')}
             </View>
@@ -301,6 +310,7 @@ function QuickAddSheet({ product, startOnPick, presetRange, presetWindow, onClos
                   endDate={range.end}
                   onChangeRange={(start, end) => setRange({ start, end })}
                   timeSlots={slots}
+                  weekly={weekly}
                 />
                 {!windows.pick && <Text style={[UI.small, { marginTop: 6 }]}>{q.chooseDates}</Text>}
               </View>
@@ -329,7 +339,7 @@ function QuickAddSheet({ product, startOnPick, presetRange, presetWindow, onClos
                   <View style={s.line}><Text style={s.lineLabel}>{q.pickup}</Text><Text style={s.lineValue}>{fmtWhen(sel.pickupAt)}</Text></View>
                   <View style={s.line}><Text style={s.lineLabel}>{q.return}</Text><Text style={s.lineValue}>{fmtWhen(sel.returnAt)}</Text></View>
                   <View style={[s.line, s.totalLine]}>
-                    <Text style={s.totalLabel}>{q.days(days)}</Text>
+                    <Text style={s.totalLabel}>{rental?.unit === 'week' && rental.weeks != null ? BOOKING_COPY.weeks(rental.weeks) : q.days(days)}</Text>
                     <Text style={s.totalValue}>{total != null ? `${total.toLocaleString('en-US')} LAK` : '—'}</Text>
                   </View>
                   {rental?.capped && <Text style={s.depositDetail}>{rentalCapNote(rental.capPct)}</Text>}
@@ -342,7 +352,8 @@ function QuickAddSheet({ product, startOnPick, presetRange, presetWindow, onClos
                   {deposit != null && quantity > 1 && (
                     <Text style={s.depositDetail}>{q.depositPerUnit(quantity, deposit.depositPerUnit.toLocaleString('en-US'))}</Text>
                   )}
-                  {!selFree && <Text style={[UI.errorText, { marginTop: 8 }]}>{q.notFreeDates}</Text>}
+                  {!weeksOk && <Text style={[UI.errorText, { marginTop: 8 }]}>{BOOKING_COPY.wholeWeeks(pickupTime ?? '')}</Text>}
+                  {weeksOk && !selFree && <Text style={[UI.errorText, { marginTop: 8 }]}>{q.notFreeDates}</Text>}
                 </View>
               </>
             )}
@@ -351,7 +362,7 @@ function QuickAddSheet({ product, startOnPick, presetRange, presetWindow, onClos
 
           {/* Fixed footer above the system bar — "Add to bag" is never hidden. */}
           <View style={[s.footer, { paddingBottom: screen.bottom + 12 }]}>
-            <PressScale style={[UI.btnPrimary, (!sel || !selFree || saving) && UI.btnDisabled]} onPress={add} disabled={!sel || !selFree || saving}>
+            <PressScale style={[UI.btnPrimary, (!sel || !selFree || !weeksOk || saving) && UI.btnDisabled]} onPress={add} disabled={!sel || !selFree || !weeksOk || saving}>
               {saving ? <ActivityIndicator size="small" color={SHADES.carbon} /> : (
                 <>
                   <Feather name="shopping-bag" size={18} color={SHADES.carbon} />

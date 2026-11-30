@@ -6,9 +6,12 @@ export const PACK_COPY = {
 
   items: 'What’s inside',
   perDay: (lak: string) => `${lak} LAK / day`,
+  perWeek: (lak: string) => `${lak} LAK / week`,
   qty: (n: number) => `× ${n}`,
   totalPerDay: 'Total per day',
+  totalPerWeek: 'Total per week',
   packPricePerDay: (pct: number) => `Pack price per day (−${pct}%)`,
+  packPricePerWeek: (pct: number) => `Pack price per week (−${pct}%)`,
   forDates: 'For your dates',
   total: 'Total',
   packPrice: (pct: number) => `Pack price (−${pct}%)`,
@@ -28,7 +31,7 @@ export const PACK_COPY = {
     ? 'No pack price: one item isn’t free on these dates.'
     : `No pack price: ${n} items aren’t free on these dates.`),
   addingOnly: (n: number, of: number) => `Adding ${n} of ${of} items, at their normal price.`,
-  tileLine: (items: number, perDay: string) => `${items} ${items === 1 ? 'item' : 'items'} · ${perDay} LAK/day`,
+  tileLine: (items: number, price: string, unit: 'day' | 'week' = 'day') => `${items} ${items === 1 ? 'item' : 'items'} · ${price} LAK/${unit}`,
   noneFree: 'None of these items is free on these dates. Try other dates.',
   addError: 'Couldn’t add the items to your bag — try again.',
   unavailable: 'This pack isn’t available right now.',

@@ -120,6 +120,8 @@ export function buildAgreementData(args: {
       durationDays: r.durationDays,
       pricePerDay: r.pricePerDay,
       rentalCapPct: r.rentalCapped ? r.rentalCapPct ?? null : null,
+      pricePerWeek: r.rentalMode === 'weekly' ? r.pricePerWeek ?? null : null,
+      durationWeeks: r.rentalMode === 'weekly' ? r.durationWeeks ?? null : null,
       subtotal,
       couponDiscount: discountOf(r)?.amount ?? Math.max(0, subtotal - total),
       discountLabel: discountOf(r)?.label ?? null,
@@ -225,7 +227,7 @@ export function buildAgreementHtml(data: AgreementData, opts: {
       <div class="row"><span class="name">${esc(l.productName)} <span class="qty">${esc(A.qty(l.quantity))}</span></span></div>
       <div class="muted">${esc(A.from)}: ${esc(l.pickupLabel)} &middot; ${esc(A.to)}: ${esc(l.returnLabel)}</div>
       <table>
-        <tr><td>${esc(A.rental)}<div class="muted small">${esc(A.rentalDays(l.durationDays, num(l.pricePerDay)))}${l.rentalCapPct ? ` · ${esc(rentalCapNote(l.rentalCapPct))}` : ''}</div></td><td class="v">${lak(l.subtotal)}</td></tr>
+        <tr><td>${esc(A.rental)}<div class="muted small">${esc(l.pricePerWeek && l.durationWeeks ? A.rentalWeeks(l.durationWeeks, num(l.pricePerWeek)) : A.rentalDays(l.durationDays, num(l.pricePerDay)))}${l.rentalCapPct ? ` · ${esc(rentalCapNote(l.rentalCapPct))}` : ''}</div></td><td class="v">${lak(l.subtotal)}</td></tr>
         ${l.couponDiscount > 0 ? `<tr><td>${esc(l.discountLabel ?? A.coupon)}</td><td class="v">&minus;${lak(l.couponDiscount)}</td></tr>
         <tr><td class="label">${esc(A.rentalTotal)}</td><td class="v">${lak(l.total)}</td></tr>` : ''}
         <tr><td>${esc(A.deposit)}<div class="muted small">${esc(A.depositDetail(l.quantity, num(l.depositPerUnit)))}</div></td><td class="v">${lak(l.deposit)}</td></tr>

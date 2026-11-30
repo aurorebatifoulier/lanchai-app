@@ -51,6 +51,8 @@ export const EXPLORE_COPY = {
   quickAdd: {
     when: 'When do you need it?',
     weekend: (dates: string) => `This weekend · ${dates}`,
+    oneWeek: (dates: string) => `1 week · ${dates}`,
+    notFreeWeek: 'Not free this week',
     tomorrow: 'Tomorrow',
     pickDates: 'Pick dates',
     notFreeWeekend: 'Not free this weekend',

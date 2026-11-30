@@ -46,11 +46,12 @@ import { useMyCategoryWatches, watchCategory, unwatchCategory } from '@/lib/cate
 import CategoryFilterRow from '@/components/explore/CategoryFilterRow';
 import { useReducedMotion } from '@/constants/motion';
 import { weekendWindow, whyBuyCatalogueRanked } from '@/lib/homeData';
-import { availableNowWindow, freeForWindow } from '@/lib/exploreWindows';
+import { availableNowWindow, freeForWindow, oneWeekFrom } from '@/lib/exploreWindows';
 import { getHomeConfig, DEFAULT_BUDGET_THRESHOLD_LAK } from '@/lib/homeConfig';
 import { useShopInfo, getShopTimeSlots } from '@/lib/shop';
 import { getAvailableTimeSlots } from '@/utils/timeSlots';
 import { toLak } from '@/utils/currency';
+import { dailyEquivalentUsd, rentalModeOf, isWholeWeeks, billableDaysFromDates } from '@/utils/pricing';
 import { useProductSearch, bestMatchId } from '@/hooks/useProductSearch';
 import { SEARCH_COPY } from '@/constants/searchCopy';
 import { cached, HOME_TTL } from '@/lib/homeCache';
@@ -335,7 +336,8 @@ export default function ExploreScreen() {
   const weekendUnitsById = useMemo(() => {
     const m = new Map<string, number>();
     if (!weekend || !occupancy) return m;
-    for (const p of allProducts) m.set(p.id, freeForWindow(p, occupancy.get(p.id), weekend));
+    // A weekend isn't whole weeks: weekly products (books) never show under "Free this weekend".
+    for (const p of allProducts) m.set(p.id, rentalModeOf(p) === 'weekly' ? 0 : freeForWindow(p, occupancy.get(p.id), weekend));
     return m;
   }, [allProducts, occupancy, weekend]);
   // "Available now": a 1-day booking from the first slot left today (2h lead time) —
@@ -347,14 +349,22 @@ export default function ExploreScreen() {
   const nowFreeIds = useMemo(() => {
     const ids = new Set<string>();
     if (!nowWindow || !occupancy) return ids;
-    for (const p of allProducts) if (freeForWindow(p, occupancy.get(p.id), nowWindow) >= 1) ids.add(p.id);
+    // Weekly products: free for 7 days from the same first slot.
+    for (const p of allProducts) {
+      const win = rentalModeOf(p) === 'weekly' ? oneWeekFrom(nowWindow) : nowWindow;
+      if (freeForWindow(p, occupancy.get(p.id), win) >= 1) ids.add(p.id);
+    }
     return ids;
   }, [allProducts, occupancy, nowWindow]);
   // Same rule for the bag period ("Free {dates}" chip).
   const periodFreeIds = useMemo(() => {
     const ids = new Set<string>();
     if (!period || !occupancy) return ids;
-    for (const p of allProducts) if (freeForWindow(p, occupancy.get(p.id), period) >= 1) ids.add(p.id);
+    const periodWeeks = isWholeWeeks(billableDaysFromDates(period.pickupAt, period.returnAt));
+    for (const p of allProducts) {
+      if (rentalModeOf(p) === 'weekly' && !periodWeeks) continue; // the bag's dates aren't whole weeks
+      if (freeForWindow(p, occupancy.get(p.id), period) >= 1) ids.add(p.id);
+    }
     return ids;
   }, [allProducts, occupancy, period]);
   // Search (lib/search.ts, debounced): relevance order by default ("Popular" = the
@@ -365,7 +375,7 @@ export default function ExploreScreen() {
     const quickOk = (p: Product) =>
       (!quick.now || nowFreeIds.has(p.id))
       && (!quick.weekend || (weekendUnitsById.get(p.id) ?? 0) >= 1)
-      && (!quick.under || (exchangeRate != null && p.pricePerDay > 0 && toLak(p.pricePerDay, exchangeRate) <= underLak))
+      && (!quick.under || (exchangeRate != null && dailyEquivalentUsd(p) > 0 && toLak(dailyEquivalentUsd(p), exchangeRate) <= underLak))
       && (!quick.newItems || p.showInNew === true)
       && (!period || periodFreeIds.has(p.id));
     const base = matched.filter(quickOk);

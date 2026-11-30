@@ -8,7 +8,8 @@ import type { Product } from '@/lib/mockData';
 import type { LoyaltyTier } from '@/lib/firestore';
 import { getProductAccessState } from '@/utils/productAccess';
 import type { GridAvailability } from '@/utils/availability';
-import { getMinPrice } from '@/utils/pricing';
+import { displayPrice } from '@/utils/pricing';
+import { useMinPricePerWeek } from '@/lib/exchangeRate';
 import { toLak } from '@/utils/currency';
 import { UI } from '@/components/account/ui';
 import { productSignal } from '@/lib/productSignal';
@@ -90,7 +91,8 @@ function ProductGridCard({
 }) {
   const layout = useProductCardLayout();
   const imageUri = productThumb(product);
-  const minPrice = getMinPrice(product);
+  // "from X / day" or "X / week" (weekly products) — floors applied, like the booking.
+  const price = displayPrice(product, useMinPricePerWeek());
   const accessState = getProductAccessState(product, userTier);
   const sectionBadge: { label: string; icon?: string; bg: string; text: string } | null =
     accessState.badgeLabel ? {
@@ -134,8 +136,8 @@ function ProductGridCard({
 
       <View style={s.cardBody}>
         <Text style={[s.cardName, { height: layout.name }]} numberOfLines={CARD_NAME_LINES}>{product.name}</Text>
-        {minPrice != null && exchangeRate != null ? (
-          <Text style={s.cardPrice} numberOfLines={1}>{`${toLak(minPrice, exchangeRate).toLocaleString('en-US')} LAK / day`}</Text>
+        {price != null && exchangeRate != null ? (
+          <Text style={s.cardPrice} numberOfLines={1}>{`${toLak(price.usd, exchangeRate).toLocaleString('en-US')} LAK / ${price.unit}`}</Text>
         ) : <Text style={s.cardPriceUnavailable} numberOfLines={1}>Price not set</Text>}
         <View style={[s.signalSlot, { height: layout.badge }, quickAdd ? s.withQuickAdd : undefined]}>
           <SignalLine signal={signal} />

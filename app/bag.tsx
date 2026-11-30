@@ -34,8 +34,8 @@ import {
 import { getRenterProduct, getUserProfile, type UserProfile } from '@/lib/firestore';
 import type { Product } from '@/lib/mockData';
 import { getAvailableStock, effectiveStock, PICKUP_DELAY_MS } from '@/utils/availability';
-import { billableDaysFromDates, depositForLine, rentalForLine, rentalCapNote } from '@/utils/pricing';
-import { useExchangeRate, useRentalCapPct } from '@/lib/exchangeRate';
+import { billableDaysFromDates, depositForLine, rentalForLine, rentalCapNote, rentalModeOf, isWholeWeeks } from '@/utils/pricing';
+import { useExchangeRate, useRentalCapPct, useMinPricePerWeek } from '@/lib/exchangeRate';
 import { useLoyaltyConfig, depositPercentFor } from '@/lib/loyalty';
 import { getProductAccessState } from '@/utils/productAccess';
 import { vteDayToken, vteHHMM } from '@/lib/vteTime';
@@ -66,6 +66,7 @@ export default function BagScreen() {
   const { user } = useAuth();
   const exchangeRate = useExchangeRate();
   const capPct = useRentalCapPct();
+  const minWeekUsd = useMinPricePerWeek();
   const loyaltyConfig = useLoyaltyConfig();
   const bookingHold = useBookingHold();
   const b = BAG_COPY;
@@ -153,8 +154,15 @@ export default function BagScreen() {
     const product = productMap[item.productId];
     if (!product || !item.pickupAt || !item.returnAt || exchangeRate == null) return null;
     const days = billableDaysFromDates(item.pickupAt.toDate(), item.returnAt.toDate());
-    return rentalForLine({ product, days, quantity: item.quantity, exchangeRate, capPct });
-  }, [productMap, exchangeRate, capPct]);
+    return rentalForLine({ product, days, quantity: item.quantity, exchangeRate, capPct, minWeekUsd });
+  }, [productMap, exchangeRate, capPct, minWeekUsd]);
+
+  // Weekly product (books) dated for a duration that isn't whole weeks: change the dates.
+  const notWeeksOf = useCallback((item: BagItem) => {
+    const product = productMap[item.productId];
+    if (!product || rentalModeOf(product) !== 'weekly' || !item.pickupAt || !item.returnAt) return false;
+    return !isWholeWeeks(billableDaysFromDates(item.pickupAt.toDate(), item.returnAt.toDate()));
+  }, [productMap]);
   const rentalOf = useCallback((item: BagItem): number | null => rentalLineOf(item)?.subtotal ?? null, [rentalLineOf]);
 
   // Pick-up too soon or already past (dates set days ago): can't be booked as is.
@@ -171,10 +179,10 @@ export default function BagScreen() {
   const readyItems = useMemo(() => items.filter(item => {
     const product = productMap[item.productId];
     if (!product || !item.pickupAt || !item.returnAt || stockMap[item.id] === undefined) return false;
-    if (pastOf(item) || conflictOf(item)) return false;
+    if (pastOf(item) || conflictOf(item) || notWeeksOf(item)) return false;
     if (getProductAccessState(product, profile?.loyaltyTier ?? null).locked) return false;
     return rentalOf(item) != null;
-  }), [items, productMap, stockMap, pastOf, conflictOf, profile, rentalOf]);
+  }), [items, productMap, stockMap, pastOf, conflictOf, notWeeksOf, profile, rentalOf]);
 
   const totalRental = readyItems.reduce((sum, item) => sum + (rentalOf(item) ?? 0), 0);
   const totalDeposit = exchangeRate == null ? 0 : readyItems.reduce((sum, item) => {
@@ -334,6 +342,7 @@ export default function BagScreen() {
               avail={stockMap[item.id]}
               conflict={conflictOf(item)}
               past={pastOf(item)}
+              notWeeks={notWeeksOf(item)}
               rental={rentalOf(item)}
               capNote={(() => { const l = rentalLineOf(item); return l?.capped ? rentalCapNote(l.capPct) : null; })()}
               userTier={profile?.loyaltyTier ?? null}
@@ -410,6 +419,7 @@ export default function BagScreen() {
         initialReturnAt={activeBagItem?.returnAt?.toDate() ?? null}
         onClose={() => setDatePickerItemId(null)}
         onConfirm={handleDateConfirm}
+        weekly={rentalModeOf(activeProduct) === 'weekly'}
       />
     </View>
   );
@@ -418,7 +428,7 @@ export default function BagScreen() {
 // ── Item card ─────────────────────────────────────────────────────────────────
 
 function ItemCard({
-  item, product, avail, conflict, past, rental, capNote, userTier, removing, error,
+  item, product, avail, conflict, past, notWeeks, rental, capNote, userTier, removing, error,
   onOpen, onEditDates, onAskRemove, onCancelRemove, onRemove, onQuantity,
 }: {
   item: BagItem;
@@ -427,6 +437,8 @@ function ItemCard({
   conflict: boolean;
   /** Pick-up already past / too soon — change the dates. */
   past: boolean;
+  /** Weekly product dated for a duration that isn't whole weeks. */
+  notWeeks?: boolean;
   rental: number | null;
   /** "Capped at 60% of the item's value" when the rental cap applies. */
   capNote?: string | null;
@@ -456,6 +468,7 @@ function ItemCard({
   let signal: React.ReactNode = null;
   if (access?.locked) signal = access.message;
   else if (past) signal = <>{b.signal.past}<Text style={s.signalLink} onPress={onEditDates}>{b.signal.pastLink}</Text></>;
+  else if (notWeeks) signal = <>{b.signal.notWeeks}<Text style={s.signalLink} onPress={onEditDates}>{b.signal.notWeeksLink}</Text></>;
   else if (conflict) signal = <>{b.signal.conflict}<Text style={s.signalLink} onPress={onEditDates}>{b.signal.conflictLink}</Text></>;
   else if (hasDates && product && rental == null) signal = b.signal.unpriced;
   else if (hasDates && avail === 1) signal = b.signal.lastOne;

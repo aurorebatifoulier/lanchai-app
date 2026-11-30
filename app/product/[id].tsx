@@ -44,7 +44,7 @@ import { auth } from '@/lib/auth';
 import type { Product } from '@/lib/mockData';
 import { clientCategoriesOf, displayCategory } from '@/functions/src/shared/categories';
 import { useShopInfo, buildMapsUrl } from '@/lib/shop';
-import { useExchangeRate, useVatPercent, useRentalCapPct } from '@/lib/exchangeRate';
+import { useExchangeRate, useVatPercent, useRentalCapPct, useMinPricePerWeek } from '@/lib/exchangeRate';
 import { useLoyaltyConfig, depositPercentFor, loyaltyPointsFor } from '@/lib/loyalty';
 import { useMyLoyalty, useAveragePointsPerRental, loyaltyCardSubline } from '@/lib/loyaltyUi';
 import { useResidentPromo } from '@/lib/residency';
@@ -53,7 +53,7 @@ import { listenBagItems } from '@/lib/bag';
 import { usePublishedCollections } from '@/hooks/useProductSearch';
 import { getProductAccessState } from '@/utils/productAccess';
 import { needsBtobDocument } from '@/utils/btob';
-import { getMinPrice, rentalForLine, rentalCapNote, depositForLine } from '@/utils/pricing';
+import { rentalForLine, rentalCapNote, depositForLine, tierUsd, weekUsd, rentalModeOf, displayPrice, type PriceTierField } from '@/utils/pricing';
 import { toLak } from '@/utils/currency';
 import { PICKUP_DELAY_MS, fetchAllOccupancy, gridAvailability, type OccupancyRecord } from '@/utils/availability';
 import { vteMonthKey } from '@/functions/src/shared/dates';
@@ -70,7 +70,7 @@ import type { ProductSignal, SignalPart } from '@/lib/productSignal';
 
 const GALLERY_RATIO = 0.82; // height / width
 const PAIRS_MAX = 6;
-const TIER_DEFS: { key: keyof Product; label: string; days: number }[] = [
+const TIER_DEFS: { key: PriceTierField; label: string; days: number }[] = [
   { key: 'pricePerDay', label: '1–2 d', days: 1 },
   { key: 'price3to6', label: '3–6 d', days: 3 },
   { key: 'price7to13', label: '7–13 d', days: 7 },
@@ -93,6 +93,7 @@ export default function ProductDetailScreen() {
   const { user, isAdmin } = useAuth();
   const exchangeRate = useExchangeRate();
   const capPct = useRentalCapPct();
+  const minWeekUsd = useMinPricePerWeek();
   const vatPercent = useVatPercent();
   const shop = useShopInfo();
   const loyaltyConfig = useLoyaltyConfig();
@@ -210,26 +211,32 @@ export default function ProductDetailScreen() {
   const images = product.images ?? [];
   const access = getProductAccessState(product, userTier);
   const lak = (usd: number) => (exchangeRate != null ? toLak(usd, exchangeRate) : null);
-  const tiers: Tier[] = exchangeRate == null ? [] : TIER_DEFS
-    .map(t => ({ t, usd: product[t.key] as number }))
-    .filter(x => x.usd > 0)
-    .map(({ t, usd }) => ({
-      label: t.label,
-      lak: toLak(usd, exchangeRate),
-      discount: t.days > 1 && product.pricePerDay > 0 ? Math.round((1 - usd / product.pricePerDay) * 100) : null,
-    }));
-  // Same formula as the booking and the server (shared rentalForLine: rate rounded up, cap).
-  const week = exchangeRate != null ? rentalForLine({ product, days: 7, quantity: 1, exchangeRate, capPct }) : null;
+  const weekly = rentalModeOf(product) === 'weekly';
+  // Tier cells = the tiers as charged (floors applied — tierUsd); weekly = ONE "1 week" cell.
+  const baseUsd = tierUsd(product, 'pricePerDay');
+  const tiers: Tier[] = exchangeRate == null ? [] : weekly
+    ? (weekUsd(product, minWeekUsd) > 0 ? [{ label: PRODUCT_COPY.pricing.oneWeek, lak: toLak(weekUsd(product, minWeekUsd), exchangeRate), discount: null }] : [])
+    : TIER_DEFS
+      .map(t => ({ t, usd: tierUsd(product, t.key) }))
+      .filter(x => x.usd > 0)
+      .map(({ t, usd }) => ({
+        label: t.label,
+        lak: toLak(usd, exchangeRate),
+        discount: t.days > 1 && baseUsd > 0 ? Math.round((1 - usd / baseUsd) * 100) : null,
+      }));
+  // Same formula as the booking and the server (shared rentalForLine: rate rounded up, guard, cap).
+  const line = (days: number) => (exchangeRate != null ? rentalForLine({ product, days, quantity: 1, exchangeRate, capPct, minWeekUsd }) : null);
+  const week = line(7);
   const weekLak = week?.subtotal ?? null;
-  const weekendLak = exchangeRate != null ? rentalForLine({ product, days: 2, quantity: 1, exchangeRate, capPct })?.subtotal ?? null : null;
+  const weekendLak = weekly ? null : line(2)?.subtotal ?? null;
   const retailLak = product.retailPrice ? lak(product.retailPrice) : null;
-  const minUsd = getMinPrice(product);
+  const headline = displayPrice(product, minWeekUsd);
   const bookable = tiers.length > 0 && !access.locked;
 
   // Actual deposit for this renter (same rule as the booking flow).
   const depositPct = depositPercentFor(profile?.customerType, profile?.loyaltyTier, loyaltyConfig);
   const depositLak = exchangeRate != null ? depositForLine(product.deposit, exchangeRate, depositPct, 1).deposit : null;
-  const points = !loyalty.excluded && weekendLak != null ? loyaltyPointsFor(weekendLak) : null;
+  const points = !loyalty.excluded && (weekendLak ?? (weekly ? weekLak : null)) != null ? loyaltyPointsFor((weekendLak ?? weekLak)!) : null;
   const pointsLine = !loyalty.excluded && loyalty.progress ? loyaltyCardSubline(loyalty.progress, avgPoints, loyalty.config) : null;
 
   // The ONE category shown (main, renter-visible) — none = no chip.
@@ -318,7 +325,7 @@ export default function ProductDetailScreen() {
           <KeyFeatures items={product.keyFeatures ?? []} />
           <ExpandableText text={product.description ?? ''} />
 
-          <PriceTiers tiers={tiers} weekLak={weekLak} weekCapNote={week?.capped ? rentalCapNote(week.capPct) : null} vatPct={vatPercent} />
+          <PriceTiers tiers={tiers} weekLak={weekly ? null : weekLak} weekCapNote={week?.capped ? rentalCapNote(week.capPct) : null} weekly={weekly} vatPct={vatPercent} />
           {retailLak != null && weekendLak != null && <WhyBuyProduct retailLak={retailLak} weekendLak={weekendLak} />}
 
           <DetailsCard product={product} />
@@ -400,11 +407,11 @@ export default function ProductDetailScreen() {
         )}
         <View style={s.bottomRow}>
           <View style={{ flex: 1 }}>
-            {bookable && minUsd != null && exchangeRate != null ? (
+            {bookable && headline != null && exchangeRate != null ? (
               <>
                 <Text style={UI.small}>{PRODUCT_COPY.bar.from}</Text>
                 {/* "198,000 LAK / day" once, one colour and weight. */}
-                <PriceLak lak={toLak(minUsd, exchangeRate)} customerType={profile?.customerType} vatPercent={vatPercent} textStyle={s.price} suffix={PRODUCT_COPY.bar.perDay} />
+                <PriceLak lak={toLak(headline.usd, exchangeRate)} customerType={profile?.customerType} vatPercent={vatPercent} textStyle={s.price} suffix={headline.unit === 'week' ? PRODUCT_COPY.bar.perWeek : PRODUCT_COPY.bar.perDay} />
               </>
             ) : (
               <Text style={UI.small} numberOfLines={2}>

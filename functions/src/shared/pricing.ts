@@ -4,9 +4,15 @@
 //
 // Product prices are USD (tiered by duration); every reservation figure is LAK.
 
+export type RentalMode = 'daily' | 'weekly';
+
 export interface PricedProduct {
   /** Replacement value, USD — the base of the rental cap (no value = no cap). */
   retailPrice?: number | null;
+  /** 'weekly' = booked in whole weeks at pricePerWeek (books); absent = 'daily'. */
+  rentalMode?: RentalMode | null;
+  /** USD per week — weekly products only (the daily tiers are ignored). */
+  pricePerWeek?: number | null;
   pricePerDay: number;
   price3to6: number;
   price7to13: number;
@@ -15,10 +21,14 @@ export interface PricedProduct {
   deposit: number;       // USD, before the customer-type percentage
 }
 
-/** Business rule: no tier ever below 1 USD a day. The ONE value — the admin product form,
- *  the catalogue import and every rental computation (getEffectiveRate → priceLine →
- *  createReservations) use it. */
-export const MIN_PRICE_PER_DAY_USD = 1;
+/** Business rule — the floors, per tier: 2 USD a day for 1–2 days, 1 USD a day for the
+ *  longer tiers. The ONE place — the admin product form, the catalogue import, every
+ *  display (tierUsd) and every rental computation (getEffectiveRate → rentalForLine →
+ *  priceLine → createReservations) use them. */
+export const MIN_PRICE_PER_DAY_USD = 2;
+export const MIN_PRICE_LONG_TIERS_USD = 1;
+/** Weekly products: default minimum per week (config/pricing.minPricePerWeekUsd overrides). */
+export const DEFAULT_MIN_PRICE_PER_WEEK_USD = 1;
 
 export type PriceTierField = 'pricePerDay' | 'price3to6' | 'price7to13' | 'price14to29' | 'price30plus';
 /** The 5 tiers, shortest first (prices must not increase along this list). */
@@ -30,11 +40,56 @@ export const PRICE_TIERS: { field: PriceTierField; label: string }[] = [
   { field: 'price30plus', label: '30+ days' },
 ];
 
-/** Raises every tier below the minimum to it (USD, to the cent). `raised` lists the changes. */
-export function raiseToMinimum(tiers: number[]): { tiers: number[]; raised: { label: string; from: number }[] } {
-  const raised: { label: string; from: number }[] = [];
+/** The floor of one tier (USD a day). */
+export const minFor = (field: PriceTierField): number =>
+  field === 'pricePerDay' ? MIN_PRICE_PER_DAY_USD : MIN_PRICE_LONG_TIERS_USD;
+
+/** A tier as DISPLAYED and CHARGED: raised to its floor when set; 0 = not set. */
+export function tierUsd(product: Pick<PricedProduct, PriceTierField>, field: PriceTierField): number {
+  const v = Number(product[field] ?? 0);
+  return v > 0 ? Math.max(v, minFor(field)) : 0;
+}
+
+export const rentalModeOf = (p: { rentalMode?: RentalMode | null } | null | undefined): RentalMode =>
+  p?.rentalMode === 'weekly' ? 'weekly' : 'daily';
+
+/** Weekly products are booked in whole weeks only: 7, 14, 21… billable days. */
+export const isWholeWeeks = (days: number): boolean => days > 0 && days % 7 === 0;
+
+/** config/pricing.minPricePerWeekUsd when valid (> 0), else the default. */
+export function minPricePerWeekOf(config: { minPricePerWeekUsd?: unknown } | null | undefined): number {
+  const v = config?.minPricePerWeekUsd;
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : DEFAULT_MIN_PRICE_PER_WEEK_USD;
+}
+
+/** A weekly product's price per week as displayed and charged (≥ the weekly minimum); 0 = not set. */
+export function weekUsd(product: Pick<PricedProduct, 'pricePerWeek'>, minWeekUsd: number = DEFAULT_MIN_PRICE_PER_WEEK_USD): number {
+  const v = Number(product.pricePerWeek ?? 0);
+  return v > 0 ? Math.max(v, minWeekUsd) : 0;
+}
+
+/** The headline price of a card / page: "from X / day" or "X / week" (USD). null = unpriced. */
+export function displayPrice(product: PricedProduct, minWeekUsd?: number): { usd: number; unit: 'day' | 'week' } | null {
+  if (rentalModeOf(product) === 'weekly') {
+    const w = weekUsd(product, minWeekUsd);
+    return w > 0 ? { usd: w, unit: 'week' } : null;
+  }
+  const d = getMinPrice(product);
+  return d != null ? { usd: d, unit: 'day' } : null;
+}
+
+/** A comparable USD-per-day figure for sorting / "Under X a day" filters (weekly = week ÷ 7). */
+export function dailyEquivalentUsd(product: PricedProduct, minWeekUsd?: number): number {
+  if (rentalModeOf(product) === 'weekly') return weekUsd(product, minWeekUsd) / 7;
+  return tierUsd(product, 'pricePerDay');
+}
+
+/** Raises every tier below ITS floor to it (shortest first, USD). `raised` lists the changes. */
+export function raiseToMinimum(tiers: number[]): { tiers: number[]; raised: { label: string; from: number; to: number }[] } {
+  const raised: { label: string; from: number; to: number }[] = [];
   const out = tiers.map((t, i) => {
-    if (t < MIN_PRICE_PER_DAY_USD) { raised.push({ label: PRICE_TIERS[i]?.label ?? String(i), from: t }); return MIN_PRICE_PER_DAY_USD; }
+    const min = minFor(PRICE_TIERS[i]?.field ?? 'price30plus');
+    if (t < min) { raised.push({ label: PRICE_TIERS[i]?.label ?? String(i), from: t, to: min }); return min; }
     return t;
   });
   return { tiers: out, raised };
@@ -48,7 +103,8 @@ export function tierProblems(tiers: number[]): (string | null)[] {
   return tiers.map((t, i) => {
     if (i === 0 && !(t > 0)) return 'Enter a price for 1–2 days.';
     if (!(t > 0)) return null;
-    if (t < MIN_PRICE_PER_DAY_USD) return `Minimum ${MIN_PRICE_PER_DAY_USD} USD per day.`;
+    const min = minFor(PRICE_TIERS[i]?.field ?? 'price30plus');
+    if (t < min) return `Minimum ${min} USD per day.`;
     const shorter = tiers.slice(0, i).map((v, j) => ({ v, j })).filter(x => x.v > 0).pop();
     if (shorter && t > shorter.v) return `Must not be higher than the ${PRICE_TIERS[shorter.j].label} price.`;
     return null;
@@ -64,33 +120,36 @@ export function getRateForDays(product: PricedProduct, days: number): number {
 }
 
 // Tier specs ordered highest-to-lowest. Used by getEffectiveRate.
-const TIER_SPECS: { minDays: number; price: (p: PricedProduct) => number }[] = [
-  { minDays: 30, price: p => p.price30plus  },
-  { minDays: 14, price: p => p.price14to29  },
-  { minDays: 7,  price: p => p.price7to13   },
-  { minDays: 3,  price: p => p.price3to6    },
-  { minDays: 1,  price: p => p.pricePerDay  },
+const TIER_SPECS: { minDays: number; field: PriceTierField }[] = [
+  { minDays: 30, field: 'price30plus' },
+  { minDays: 14, field: 'price14to29' },
+  { minDays: 7,  field: 'price7to13' },
+  { minDays: 3,  field: 'price3to6' },
+  { minDays: 1,  field: 'pricePerDay' },
 ];
+/** Last day of each tier but the last: a longer rental never costs less than these. */
+export const TIER_BOUNDARY_DAYS = [2, 6, 13, 29] as const;
 
-// Effective daily rate (USD) for a duration, clamping down to the nearest lower tier
-// when the matched tier has no price. null if NO tier has a price (unpriced product).
+// Effective daily rate (USD) for a duration (DAILY products), clamping down to the nearest
+// lower tier when the matched tier has no price — always at least the floor of the tier
+// actually used (tierUsd). null if NO tier has a price (unpriced product).
 export function getEffectiveRate(product: PricedProduct, days: number): number | null {
   const matchIdx = TIER_SPECS.findIndex(t => days >= t.minDays);
   if (matchIdx === -1) return null;
   for (let i = matchIdx; i < TIER_SPECS.length; i++) {
-    const p = TIER_SPECS[i].price(product);
-    // A tier below the minimum (a wrong price in the database) is never charged below it.
-    if (p > 0) return Math.max(p, MIN_PRICE_PER_DAY_USD);
+    const p = tierUsd(product, TIER_SPECS[i].field);
+    if (p > 0) return p;
   }
   return null;
 }
 
-/** Lowest non-zero price across all tiers, or null if no pricing is set. */
+/** Lowest daily rate across the tiers, floors applied ("from X / day"), or null if no
+ *  pricing is set — and null for WEEKLY products (no day price: use displayPrice). A
+ *  display hint only — totals come from rentalForLine. */
 export function getMinPrice(product: PricedProduct): number | null {
-  const prices = [
-    product.pricePerDay, product.price3to6, product.price7to13, product.price14to29, product.price30plus,
-  ].filter(p => p > 0);
-  return prices.length > 0 ? Math.max(Math.min(...prices), MIN_PRICE_PER_DAY_USD) : null;
+  if (rentalModeOf(product) === 'weekly') return null; // priced per week — see displayPrice
+  const prices = PRICE_TIERS.map(t => tierUsd(product, t.field)).filter(p => p > 0);
+  return prices.length > 0 ? Math.min(...prices) : null;
 }
 
 /** 24h-block billing: Fri 10:00 → Sat 10:00 = exactly 1 day; at least 1. */
@@ -126,11 +185,29 @@ export function rentalCapPctOf(config: { rentalCapPct?: unknown } | null | undef
 /** The line shown under a capped rental (app, agreement, emails). */
 export const rentalCapNote = (pct: number) => `Capped at ${pct}% of the item's value`;
 
+export interface LineRental {
+  unit: 'day' | 'week';
+  /** LAK per day — DAILY: the tier rate; WEEKLY: week ÷ 7 (the late-fee base, Terms §9). */
+  pricePerDay: number;
+  /** WEEKLY only: LAK per week, and the number of weeks. */
+  pricePerWeek: number | null;
+  weeks: number | null;
+  subtotal: number;
+  uncappedSubtotal: number;
+  /** DAILY: the total was raised to a shorter rental's (a longer rental never costs less). */
+  floorApplied: boolean;
+  capped: boolean;
+  capPct: number;
+}
+
 /**
  * The rental of one line, all LAK — the ONE formula for createReservations (priceLine) and
- * every preview (product page, quick add, booking, bag, checkout, packs). Daily rate =
- * the tier rate (≥ the minimum) rounded up; subtotal = rate × days × quantity, capped at
- * capPct % of the replacement value (rounded up) × quantity. null = unpriced.
+ * every preview (product page, quick add, booking, bag, checkout, packs).
+ * DAILY: rate = the tier rate (≥ its floor) rounded up; subtotal = rate × days, but never
+ *   less than any shorter rental (the last day of each previous tier — TIER_BOUNDARY_DAYS).
+ * WEEKLY: whole weeks only (else null); subtotal = week price (≥ minWeekUsd) rounded up × weeks.
+ * Both: × quantity, then capped at capPct % of the replacement value (rounded up) × quantity.
+ * null = unpriced (or, weekly, not whole weeks — check isWholeWeeks for the reason).
  */
 export function rentalForLine(input: {
   product: PricedProduct;
@@ -138,18 +215,68 @@ export function rentalForLine(input: {
   quantity: number;
   exchangeRate: number;
   capPct: number;
-}): { pricePerDay: number; subtotal: number; uncappedSubtotal: number; capped: boolean; capPct: number } | null {
-  const rateUsd = getEffectiveRate(input.product, input.days);
-  if (rateUsd === null) return null;
+  minWeekUsd?: number;
+}): LineRental | null {
   const qty = Math.max(1, input.quantity);
-  const pricePerDay = toLak(rateUsd, input.exchangeRate);
-  const uncappedSubtotal = pricePerDay * input.days * qty;
-  const retail = input.product.retailPrice;
+  const { product, days, exchangeRate } = input;
+  let unit: 'day' | 'week' = 'day';
+  let pricePerDay: number;
+  let pricePerWeek: number | null = null;
+  let weeks: number | null = null;
+  let perUnit: number;
+  let floorApplied = false;
+  if (rentalModeOf(product) === 'weekly') {
+    const w = weekUsd(product, input.minWeekUsd);
+    if (!(w > 0) || !isWholeWeeks(days)) return null;
+    unit = 'week';
+    weeks = days / 7;
+    pricePerWeek = toLak(w, exchangeRate);
+    pricePerDay = toLak(w / 7, exchangeRate);
+    perUnit = pricePerWeek * weeks;
+  } else {
+    const rateUsd = getEffectiveRate(product, days);
+    if (rateUsd === null) return null;
+    pricePerDay = toLak(rateUsd, exchangeRate);
+    perUnit = pricePerDay * days;
+    // Monotonic: never less than a shorter rental (checked at each tier's last day).
+    for (const b of TIER_BOUNDARY_DAYS) {
+      if (b >= days) break;
+      const r = getEffectiveRate(product, b);
+      if (r != null && toLak(r, exchangeRate) * b > perUnit) { perUnit = toLak(r, exchangeRate) * b; floorApplied = true; }
+    }
+  }
+  const uncappedSubtotal = perUnit * qty;
+  const retail = product.retailPrice;
   const capLine = typeof retail === 'number' && retail > 0
-    ? toLak((retail * input.capPct) / 100, input.exchangeRate) * qty
+    ? toLak((retail * input.capPct) / 100, exchangeRate) * qty
     : null;
   const capped = capLine != null && capLine < uncappedSubtotal;
-  return { pricePerDay, subtotal: capped ? capLine : uncappedSubtotal, uncappedSubtotal, capped, capPct: input.capPct };
+  return {
+    unit, pricePerDay, pricePerWeek, weeks, floorApplied,
+    subtotal: capped ? capLine : uncappedSubtotal, uncappedSubtotal, capped, capPct: input.capPct,
+  };
+}
+
+/** USD totals of a DAILY product at its tier boundaries (2→3, 6→7, 13→14, 29→30 days) —
+ *  floors + the monotonic guard, no LAK rounding, no cap. The admin form preview. */
+export function boundaryTotalsUsd(product: PricedProduct): { from: number; to: number; fromUsd: number; toUsd: number; raised: boolean }[] {
+  const total = (days: number): { usd: number; raised: boolean } => {
+    const r = getEffectiveRate(product, days);
+    if (r == null) return { usd: 0, raised: false };
+    let usd = r * days;
+    let raised = false;
+    for (const b of TIER_BOUNDARY_DAYS) {
+      if (b >= days) break;
+      const rb = getEffectiveRate(product, b);
+      if (rb != null && rb * b > usd + 1e-9) { usd = rb * b; raised = true; }
+    }
+    return { usd: Math.round(usd * 100) / 100, raised };
+  };
+  return TIER_BOUNDARY_DAYS.map(b => {
+    const a = total(b);
+    const c = total(b + 1);
+    return { from: b, to: b + 1, fromUsd: a.usd, toUsd: c.usd, raised: c.raised };
+  });
 }
 
 export interface DepositPercentConfig {
@@ -202,11 +329,17 @@ export function priceLine(input: {
   depositPercent: number;
   /** Rental cap % (rentalCapPctOf(config/pricing)). */
   capPct?: number;
-}): { durationDays: number; pricePerDay: number; subtotal: number; deposit: number; depositPerUnit: number; rentalCapped: boolean; rentalCapPct: number } | null {
+  /** Weekly minimum (minPricePerWeekOf(config/pricing)). */
+  minWeekUsd?: number;
+}): {
+  durationDays: number; pricePerDay: number; subtotal: number; deposit: number; depositPerUnit: number;
+  rentalCapped: boolean; rentalCapPct: number;
+  rentalMode: RentalMode; pricePerWeek: number | null; durationWeeks: number | null;
+} | null {
   const durationDays = billableDaysFromMs(input.pickupAtMs, input.returnAtMs);
   const rental = rentalForLine({
     product: input.product, days: durationDays, quantity: input.quantity,
-    exchangeRate: input.exchangeRate, capPct: input.capPct ?? DEFAULT_RENTAL_CAP_PCT,
+    exchangeRate: input.exchangeRate, capPct: input.capPct ?? DEFAULT_RENTAL_CAP_PCT, minWeekUsd: input.minWeekUsd,
   });
   if (rental === null) return null;
   return {
@@ -215,6 +348,9 @@ export function priceLine(input: {
     subtotal: rental.subtotal,
     rentalCapped: rental.capped,
     rentalCapPct: rental.capPct,
+    rentalMode: rental.unit === 'week' ? 'weekly' : 'daily',
+    pricePerWeek: rental.pricePerWeek,
+    durationWeeks: rental.weeks,
     ...depositForLine(input.product.deposit, input.exchangeRate, input.depositPercent, input.quantity),
   };
 }

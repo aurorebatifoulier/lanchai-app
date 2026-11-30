@@ -10,6 +10,7 @@ import { ProductThumb } from '@/components/home/ProductThumb';
 import type { Product } from '@/lib/mockData';
 import type { WeekendWindow } from '@/lib/homeData';
 import { toLak } from '@/utils/currency';
+import { tierUsd } from '@/utils/pricing';
 import PressScale from '@/components/PressScale';
 import { vteDayToken } from '@/lib/vteTime';
 
@@ -49,8 +50,8 @@ export default function FreeWeekend({ products, win, exchangeRate }: { products:
               <View style={s.dot} />
             </View>
             <Text style={s.name} numberOfLines={1}>{p.name}</Text>
-            {exchangeRate != null && p.pricePerDay > 0 && (
-              <Text style={UI.small}>{HOME_COPY.perDay(toLak(p.pricePerDay, exchangeRate).toLocaleString('en-US'))}</Text>
+            {exchangeRate != null && tierUsd(p, 'pricePerDay') > 0 && (
+              <Text style={UI.small}>{HOME_COPY.perDay(toLak(tierUsd(p, 'pricePerDay'), exchangeRate).toLocaleString('en-US'))}</Text>
             )}
           </PressScale>
         ))}

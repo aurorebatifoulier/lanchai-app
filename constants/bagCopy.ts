@@ -21,6 +21,8 @@ export const BAG_COPY = {
     unpriced: "No price yet — this item can't be booked.",
     past: 'These dates have passed — ',
     pastLink: 'change them',
+    notWeeks: 'Rented by the week — ',
+    notWeeksLink: 'change the dates',
   },
 
   addMore: 'Add more items',

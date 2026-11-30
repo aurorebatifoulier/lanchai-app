@@ -14,6 +14,7 @@ import {
   type CollectionDoc, type CollectionIcon, type CollectionShade,
 } from '@/lib/collections';
 import { getProducts } from '@/lib/firestore';
+import { rentalModeOf } from '@/utils/pricing';
 import type { Product } from '@/lib/mockData';
 import PressScale from '@/components/PressScale';
 
@@ -137,7 +138,7 @@ export default function AdminCollectionsScreen() {
                       </Text>
                       <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
                         <StatusChip label={!c.published ? 'Draft' : live ? 'Published' : 'Out of dates'} tone={!c.published ? 'grey' : live ? 'amber' : 'grey'} />
-                        {c.isPack && <StatusChip label={`Pack · ${c.packDiscountPct}%`} tone="grey" />}
+                        {c.isPack && <StatusChip label={`${c.items.some(it => rentalModeOf(products.find(p => p.id === it.productId)) === 'weekly') ? 'Weekly pack' : 'Pack'} · ${c.packDiscountPct}%`} tone="grey" />}
                       </View>
                       {c.isPack && products.length > 0 && (() => {
                         const missing = packMissingItems(c, products, null).length;

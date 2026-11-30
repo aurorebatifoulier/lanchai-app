@@ -14,6 +14,10 @@ export interface Product {
   categories?: ProductCategory[];
   /** Legacy single category (= categories[0] on saved products; only field on old ones). */
   category?: ProductCategory;
+  /** 'weekly' = booked in whole weeks at pricePerWeek (books); absent = 'daily'. */
+  rentalMode?: 'daily' | 'weekly';
+  /** USD per week — weekly products only (the daily tiers are then ignored). */
+  pricePerWeek?: number;
   pricePerDay: number;       // 1–2 day rate (base rate used by catalogue) — USD
   price3to6: number;         // 3–6 day rate — USD
   price7to13: number;        // 7–13 day rate — USD

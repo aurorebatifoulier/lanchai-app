@@ -48,7 +48,14 @@ export interface DateRangeCalendarProps {
   minDate?: Date;
   /** Shop pickup/return slots (getShopTimeSlots) — used to dim today once no slot is left. */
   timeSlots: string[];
+  /** Weekly products / packs: the return day must be 1, 2, 3… weeks after the start (other
+   *  days are faded; tapping one starts a new selection from it). */
+  weekly?: boolean;
 }
+
+const DAY_MS = 86_400_000;
+/** Whole days between two day tokens (local midnights). */
+const daysBetween = (a: Date, b: Date) => Math.round((b.getTime() - a.getTime()) / DAY_MS);
 
 export default function DateRangeCalendar({
   productId,
@@ -59,6 +66,7 @@ export default function DateRangeCalendar({
   onChangeRange,
   minDate,
   timeSlots,
+  weekly = false,
 }: DateRangeCalendarProps) {
   // Today = the VIENTIANE day (a day token), whatever the phone's timezone.
   const today = useMemo(() => startOfDay(minDate ?? vteToday()), [minDate]);
@@ -158,6 +166,9 @@ export default function DateRangeCalendar({
       onChangeRange(day.date, null);
     } else if (sameDay(day.date, startDate!)) {
       onChangeRange(day.date, null);
+    } else if (weekly && daysBetween(startDate!, day.date) % 7 !== 0) {
+      // Weekly: only 1, 2, 3… weeks later can end the range — any other day starts over.
+      onChangeRange(day.date, null);
     } else if (blockedBetween(startDate!, day.date)) {
       // A range can't span a day with nothing free: start over from the tapped day.
       onChangeRange(day.date, null);
@@ -210,6 +221,9 @@ export default function DateRangeCalendar({
               const isEnd     = !!(endDate && !day.muted && sameDay(day.date, endDate));
               const isInRange = !!(startDate && endDate && !day.muted && day.date > startDate && day.date < endDate);
               const isEndpoint = isStart || isEnd;
+              // Weekly, start chosen, no end yet: days that aren't whole weeks later are faded.
+              const notWeek = weekly && !!startDate && !endDate && !day.muted && day.date > startDate
+                && daysBetween(startDate, day.date) % 7 !== 0;
 
               return (
                 <View key={di} style={s.calCellWrap}>
@@ -236,6 +250,7 @@ export default function DateRangeCalendar({
                     <Text style={[
                       s.calCellText,
                       isDimmed && s.calCellTextDisabled,
+                      notWeek && !disabled && s.calCellTextNotWeek,
                       isFullyBooked && s.calCellTextUnavailable,
                       isEndpoint && s.calCellTextEndpoint,
                     ]}>
@@ -247,6 +262,10 @@ export default function DateRangeCalendar({
             })}
           </View>
         ))
+      )}
+
+      {weekly && (
+        <Text style={s.weeklyNote}>Rented by the week: pick a return day 1, 2, 3… weeks later.</Text>
       )}
 
       {availError && (
@@ -347,6 +366,16 @@ const s = StyleSheet.create({
   },
   calCellTextDisabled: {
     color: SHADES.carbonFaint,
+  },
+  calCellTextNotWeek: {
+    color: SHADES.carbonFaint,
+    fontWeight: '500',
+  },
+  weeklyNote: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: SHADES.carbonMuted,
+    marginTop: 8,
   },
   calCellTextUnavailable: {
     color: SHADES.carbonMuted,

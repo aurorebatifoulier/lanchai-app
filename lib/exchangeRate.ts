@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { doc, getDoc, Timestamp } from 'firebase/firestore';
 import { db } from './firebase';
 import { vatDisplayPercent } from '@/functions/src/shared/receiptData';
-import { rentalCapPctOf, DEFAULT_RENTAL_CAP_PCT } from '@/functions/src/shared/pricing';
+import { rentalCapPctOf, DEFAULT_RENTAL_CAP_PCT, minPricePerWeekOf, DEFAULT_MIN_PRICE_PER_WEEK_USD } from '@/functions/src/shared/pricing';
 
 export interface PricingConfig {
   exchangeRate: number;
@@ -16,6 +16,8 @@ export interface PricingConfig {
   thbToLakRateUpdatedAt?: Timestamp;
   /** Rental cap: a line's rental never exceeds this % of the item's value (default 60). */
   rentalCapPct?: number;
+  /** Weekly products: minimum price per week, USD (default 1). */
+  minPricePerWeekUsd?: number;
 }
 
 /** The rate a handover deposit will use, with the date it was set (falls back to the
@@ -120,4 +122,25 @@ export function useRentalCapPct(): number {
     getRentalCapPct().then(setPct);
   }, []);
   return pct;
+}
+
+// Weekly products' minimum price per week (config/pricing.minPricePerWeekUsd) — the same
+// minPricePerWeekOf() as createReservations; the default while loading.
+// Read once per app session (product cards use it: no read per card).
+let minWeekPromise: Promise<number> | null = null;
+export function getMinPricePerWeek(): Promise<number> {
+  minWeekPromise ??= getDoc(doc(db, 'config', 'pricing'))
+    .then(snap => minPricePerWeekOf(snap.data() as PricingConfig | undefined))
+    .catch(() => { minWeekPromise = null; return DEFAULT_MIN_PRICE_PER_WEEK_USD; });
+  return minWeekPromise;
+}
+
+export function useMinPricePerWeek(): number {
+  const [v, setV] = useState<number>(DEFAULT_MIN_PRICE_PER_WEEK_USD);
+  useEffect(() => {
+    let alive = true;
+    getMinPricePerWeek().then(x => { if (alive) setV(x); });
+    return () => { alive = false; };
+  }, []);
+  return v;
 }

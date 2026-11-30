@@ -4,7 +4,7 @@ import { accountUid } from './authGuard';
 import { FieldValue } from 'firebase-admin/firestore';
 import * as logger from 'firebase-functions/logger';
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
-import { priceLine, rentalCapPctOf, depositPercentFor, couponPercentFor, orderDiscount, type PricedProduct } from './shared/pricing';
+import { priceLine, rentalCapPctOf, minPricePerWeekOf, rentalModeOf, isWholeWeeks, billableDaysFromMs, depositPercentFor, couponPercentFor, orderDiscount, type PricedProduct } from './shared/pricing';
 import {
   effectiveStock, computeAvailableUnits, OCCUPYING_STATUSES, PICKUP_DELAY_MS, type OccupancyRecord,
 } from './shared/availability';
@@ -44,7 +44,7 @@ export type BookingErrorCode =
   | 'unauthenticated' | 'invalid-request' | 'phone-required' | 'account-pending' | 'account-on-hold'
   | 'product-unavailable' | 'access-restricted' | 'invalid-slot' | 'too-soon' | 'invalid-dates'
   | 'unpriced' | 'slot-unavailable' | 'coupon-invalid' | 'pricing-not-configured' | 'internal'
-  | 'id-required' | 'id-rejected' | 'promo-invalid' | 'one-discount' | 'pack-invalid';
+  | 'id-required' | 'id-rejected' | 'promo-invalid' | 'one-discount' | 'pack-invalid' | 'whole-weeks';
 
 function fail(code: BookingErrorCode, message: string, extra: Record<string, unknown> = {}): never {
   const status = code === 'unauthenticated' ? 'unauthenticated'
@@ -142,6 +142,7 @@ export const createReservations = onCall({ region: REGION }, async request => {
   const exchangeRate = pricingSnap.get('exchangeRate');
   if (typeof exchangeRate !== 'number' || exchangeRate <= 0) fail('pricing-not-configured', 'Pricing is not available right now.');
   const capPct = rentalCapPctOf(pricingSnap.data());
+  const minWeekUsd = minPricePerWeekOf(pricingSnap.data());
   const loyaltyCfg = loyaltySnap.data() ?? null;
   const shop = shopSnap.data() ?? {};
   const slots = new Set(buildTimeSlots(shop.openTime, shop.closeTime, shop.lastPickupOffsetMin));
@@ -215,10 +216,14 @@ export const createReservations = onCall({ region: REGION }, async request => {
       );
       if (access.locked && !isAdmin) fail('access-restricted', 'This item is reserved for higher-tier members.', { productId: it.productId });
 
+      // Weekly products (books): whole weeks only — 7, 14, 21… billable days.
+      if (rentalModeOf(p) === 'weekly' && !isWholeWeeks(billableDaysFromMs(it.pickupAtMs, it.returnAtMs))) {
+        fail('whole-weeks', `${p.name ?? 'This item'} is rented by the week: pick 7, 14, 21… days.`, { productId: it.productId });
+      }
       const priced = priceLine({
         product: p as unknown as PricedProduct,
         pickupAtMs: it.pickupAtMs, returnAtMs: it.returnAtMs, quantity: it.quantity,
-        exchangeRate, depositPercent, capPct,
+        exchangeRate, depositPercent, capPct, minWeekUsd,
       });
       if (!priced || priced.subtotal <= 0) fail('unpriced', 'This item has no price yet.', { productId: it.productId });
 
@@ -316,6 +321,8 @@ export const createReservations = onCall({ region: REGION }, async request => {
         subtotal:     l.subtotal,
         // Rental capped at rentalCapPct % of the item's value × quantity (shared rentalForLine).
         ...(l.rentalCapped ? { rentalCapped: true, rentalCapPct: l.rentalCapPct } : {}),
+        // Weekly: price per week (LAK) + weeks; pricePerDay = week ÷ 7 (late-fee base).
+        ...(l.rentalMode === 'weekly' ? { rentalMode: 'weekly', pricePerWeek: l.pricePerWeek, durationWeeks: l.durationWeeks } : {}),
         total,
         deposit:      l.deposit,        // per unit × quantity (depositForLine)
         depositPerUnit: l.depositPerUnit,

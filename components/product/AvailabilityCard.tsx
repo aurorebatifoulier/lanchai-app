@@ -17,6 +17,7 @@ import { vteToday, addDays, vteDayRange } from '@/lib/vteTime';
 import {
   fetchOccupancy, computeAvailableUnits, effectiveStock, gridAvailability, type OccupancyRecord,
 } from '@/utils/availability';
+import { rentalModeOf } from '@/utils/pricing';
 
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -140,6 +141,7 @@ export default function AvailabilityCard({ product, onPickRange }: {
               startDate={range.start}
               endDate={range.end}
               timeSlots={slots}
+              weekly={rentalModeOf(product) === 'weekly'}
               onChangeRange={(start, end) => {
                 setRange({ start, end });
                 if (start && end) { close(); onPickRange(start, end); }

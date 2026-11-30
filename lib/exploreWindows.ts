@@ -31,6 +31,12 @@ export function availableNowWindow(
 }
 
 /** Units of `product` free for the whole window (manual `available: false` = 0). */
+/** Weekly products (books): the same start, returned 7 days later at the same time — what
+ *  "Available now" checks for them (a 1-day window isn't bookable). */
+export function oneWeekFrom<W extends BookingWindow>(win: W): W {
+  return { ...win, returnAt: new Date(win.pickupAt.getTime() + 7 * 86_400_000) };
+}
+
 export function freeForWindow(
   product: { available?: boolean; stockLeft: number; inRepairUnits?: number; lostUnits?: number; pendingSettlementUnits?: number },
   occupancy: OccupancyRecord[] | undefined,

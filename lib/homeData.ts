@@ -2,7 +2,7 @@ import type { Product } from '@/lib/mockData';
 import type { RentalDoc, LoyaltyTier } from '@/lib/firestore';
 import { computeAvailableUnits, effectiveStock, type OccupancyRecord } from '@/utils/availability';
 import { getProductAccessState } from '@/utils/productAccess';
-import { getMinPrice } from '@/utils/pricing';
+import { getMinPrice, displayPrice, dailyEquivalentUsd, rentalModeOf } from '@/utils/pricing';
 import { toLak } from '@/utils/currency';
 import { vteMonthKey } from '@/functions/src/shared/dates';
 import { atVteSlot, vteDayToken } from '@/lib/vteTime';
@@ -197,6 +197,7 @@ export function freeThisWeekend(
   { candidates = 12, max = 8 }: { candidates?: number; max?: number } = {},
 ): Product[] {
   return bookableByPopularity(products, userTier)
+    .filter(p => rentalModeOf(p) !== 'weekly') // a weekend isn't whole weeks
     .slice(0, candidates)
     .filter(p => computeAvailableUnits(occupancy.get(p.id) ?? [], win.pickupAt, win.returnAt, effectiveStock(p)) >= 1)
     .slice(0, max);
@@ -204,17 +205,18 @@ export function freeThisWeekend(
 
 // ── Under {X} LAK a day ──────────────────────────────────────────────────────
 
-/** Products whose 1-day price (pricePerDay → LAK) is ≤ the threshold, most popular first. */
+/** Products whose price per day (1–2 day tier, floors applied; weekly = week ÷ 7) is ≤ the
+ *  threshold in LAK, most popular first. */
 export function budgetPicks(products: Product[], thresholdLak: number, rate: number | null, userTier: LoyaltyTier | null): Product[] {
   if (rate == null) return [];
   return bookableByPopularity(products, userTier)
-    .filter(p => p.pricePerDay > 0 && toLak(p.pricePerDay, rate) <= thresholdLak);
+    .filter(p => dailyEquivalentUsd(p) > 0 && toLak(dailyEquivalentUsd(p), rate) <= thresholdLak);
 }
 
 /** Bookable for this renter (visible list already), most rented first. */
 export function bookableByPopularity(products: Product[], userTier: LoyaltyTier | null): Product[] {
   return products
-    .filter(p => p.available !== false && effectiveStock(p) > 0 && getMinPrice(p) != null)
+    .filter(p => p.available !== false && effectiveStock(p) > 0 && displayPrice(p) != null)
     .filter(p => !getProductAccessState(p, userTier).locked)
     .sort((a, b) => (b.rentalCount ?? b.bookingsCount ?? 0) - (a.rentalCount ?? a.bookingsCount ?? 0));
 }

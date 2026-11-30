@@ -128,7 +128,7 @@ export function ExpandableText({ text }: { text: string }) {
 
 export interface Tier { label: string; lak: number; discount: number | null }
 
-export function PriceTiers({ tiers, weekLak, weekCapNote, vatPct }: { tiers: Tier[]; weekLak: number | null; weekCapNote?: string | null; vatPct: number | null }) {
+export function PriceTiers({ tiers, weekLak, weekCapNote, weekly, vatPct }: { tiers: Tier[]; weekLak: number | null; weekCapNote?: string | null; weekly?: boolean; vatPct: number | null }) {
   const p = PRODUCT_COPY.pricing;
   if (tiers.length === 0) {
     return (
@@ -141,8 +141,8 @@ export function PriceTiers({ tiers, weekLak, weekCapNote, vatPct }: { tiers: Tie
   const cheapest = tiers.reduce((m, t, i) => (t.lak < tiers[m].lak ? i : m), 0);
   return (
     <View>
-      <SectionTitle style={{ marginBottom: 2 }}>{p.title}</SectionTitle>
-      <Text style={[UI.subtitle, { marginBottom: 12 }]}>{p.sub}</Text>
+      <SectionTitle style={{ marginBottom: 2 }}>{weekly ? p.weeklyTitle : p.title}</SectionTitle>
+      <Text style={[UI.subtitle, { marginBottom: 12 }]}>{weekly ? p.weeklySub : p.sub}</Text>
       <View style={s.tierRow}>
         {tiers.map((t, i) => {
           const first = i === 0;
@@ -161,7 +161,7 @@ export function PriceTiers({ tiers, weekLak, weekCapNote, vatPct }: { tiers: Tie
           {p.week}<Text style={s.bold}>{n(weekLak)}</Text>{p.weekUnit}
         </Text>
       )}
-      {weekLak != null && !!weekCapNote && <Text style={[UI.small, { marginTop: 2 }]}>{weekCapNote}</Text>}
+      {(weekLak != null || weekly) && !!weekCapNote && <Text style={[UI.small, { marginTop: 2 }]}>{weekCapNote}</Text>}
       {vatPct != null && <Text style={[UI.small, { marginTop: 4 }]}>{p.vat(vatPct)}</Text>}
     </View>
   );

@@ -2,7 +2,7 @@
 // whole-window booking rule (lib/exploreWindows.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { availableNowWindow, freeForWindow } from '../../lib/exploreWindows';
+import { availableNowWindow, freeForWindow, oneWeekFrom } from '../../lib/exploreWindows';
 import { filterProducts } from '../../utils/productFilters';
 
 const H = 3_600_000;
@@ -67,4 +67,12 @@ test('filterProducts: category only (price / rating / available-only filters rem
   const products = [mk('a', { categories: ['tools'], available: false }), mk('b', { categories: ['kids'] })];
   assert.deepEqual(filterProducts(products, {}).map(p => p.id), ['a', 'b']);
   assert.deepEqual(filterProducts(products, { category: 'tools' }).map(p => p.id), ['a']);
+});
+
+test('weekly products: "Available now" checks 7 days from the same first slot', () => {
+  const win = { pickupAt: new Date('2026-12-01T03:00:00Z'), returnAt: new Date('2026-12-02T03:00:00Z'), slot: '10:00', day: 'today' as const };
+  const w = oneWeekFrom(win);
+  assert.equal(w.pickupAt.getTime(), win.pickupAt.getTime());
+  assert.equal(w.returnAt.toISOString(), '2026-12-08T03:00:00.000Z');
+  assert.equal(w.day, 'today');
 });
