@@ -56,3 +56,6 @@ firebase-debug.log
 # Category migration choices (filled by the dry run, reviewed by hand — local only)
 functions/scripts/category-choices.json
 functions/scripts/reset-choices.json
+
+# Owner catalogue (technical sheets, photos, xlsx, import-review.csv) — never committed
+catalogue/

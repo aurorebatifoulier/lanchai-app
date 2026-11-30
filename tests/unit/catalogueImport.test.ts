@@ -1,0 +1,152 @@
+// Catalogue import parsers (functions/scripts/catalogueImport.ts) — synthetic sheets, since
+// the real catalogue/ folder is never committed.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  expandLocIds, idsFromFileName, importKeyOf, productIdOf, parseSheetText, parseContentLines,
+  specRows, mapCategories, sentenceCase, sumRows, buildProduct, type ParcRow,
+} from '../../functions/scripts/catalogueImport';
+import { parseIncluded } from '../../functions/src/shared/rentalAgreement';
+
+const SHEET = `PRODUCT TECHNICAL &
+
+HANDLING DOCUMENT
+
+PRODUCT IDENTIFICATION
+
+Product Name: Guest Sleeping Set – Intex Air Mattress + Travel Duvet + Travel Pillow
+
+Category: HOME / OUTDOOR
+
+Brand: INTEX / DECATHLON
+
+Model: Dura-Beam Standard Queen
+
+Internal Reference Code: LOC-HOM-003 / LOC-OUT-001 / LOC-OUT-002
+
+Serial Number (if applicable): N/A
+
+Property of LANCHAI
+
+PRODUCT OVERVIEW
+
+This guest sleeping set includes an air mattress. It is used to set up an extra bed.
+
+This equipment has been selected for its reliability and performance standards.
+
+Designed for:● Indoor use
+
+TECHNICAL SPECIFICATIONS
+
+Core Details
+
+● Main Material: PVC
+
+● Year of Purchase: 2026
+
+● Battery Life: N/A
+
+● Connectivity: None
+
+● Max Load: 272 kg
+
+RENTAL CONTENT
+
+The following components are included and must be returned in full:● INTEX Air Mattress with Built-in Pump
+
+● Pliers, Cutter, Adjustable Wrench (1 each)
+
+● 8 Hex Keys (1.5 / 2 mm)
+
+● 8 m High-Pressure Hose
+
+● Pillow ×2
+
+AUTHORIZED USE
+
+Use only for sleeping.
+
+CARE & MAINTENANCE REQUIREMENTS
+
+Air all items after use
+
+REFERENCE VALUE
+
+Estimated Replacement Value: 86 USD
+`;
+
+test('LOC ids from file names and reference codes; doc ids and import keys', () => {
+  assert.deepEqual(idsFromFileName('PRODUCT TECHNICAL Travel Baby Bed Set_ LOC-KID-001+004+005.docx'), ['LOC-KID-001', 'LOC-KID-004', 'LOC-KID-005']);
+  assert.deepEqual(idsFromFileName('PRODUCT TECHNICAL Petanque Family Set_ LOC-GAM-055+LOC-GAM-056.docx'), ['LOC-GAM-055', 'LOC-GAM-056']);
+  assert.deepEqual(idsFromFileName('PRODUCT TECHNICAL BOSCH Hand Tool Set 108PCS_ LOC-TOO-001.docx'), ['LOC-TOO-001']);
+  assert.deepEqual(expandLocIds('LOC-GAM-049 / 050 / 052 / 053'), ['LOC-GAM-049', 'LOC-GAM-050', 'LOC-GAM-052', 'LOC-GAM-053']);
+  assert.equal(importKeyOf(['LOC-OUT-001', 'LOC-HOM-003']), 'LOC-HOM-003+LOC-OUT-001');
+  assert.equal(productIdOf(['LOC-OUT-002', 'LOC-HOM-003', 'LOC-OUT-001']), 'loc-hom-003-out-001-out-002');
+});
+
+test('sheet sections: identification, overview, specs, content, use, care, value', () => {
+  const s = parseSheetText(SHEET);
+  assert.match(s.productName, /^Guest Sleeping Set/);
+  assert.equal(s.category, 'HOME / OUTDOOR');
+  assert.deepEqual(s.refIds, ['LOC-HOM-003', 'LOC-OUT-001', 'LOC-OUT-002']);
+  assert.equal(s.overview.length, 1, 'boilerplate and "Designed for" dropped');
+  assert.equal(s.content[0], 'INTEX Air Mattress with Built-in Pump', 'first item kept after the intro colon');
+  assert.deepEqual(s.authorizedUse, ['Use only for sleeping.']);
+  assert.deepEqual(s.care, ['Air all items after use']);
+  assert.equal(s.replacementUsd, 86);
+  assert.deepEqual(specRows(s.specs), [{ label: 'Main material', value: 'PVC' }, { label: 'Max load', value: '272 kg' }], 'no year, N/A or None');
+});
+
+test('rental content → "{qty} × {item}" lines the pick-up checklist reads', () => {
+  const { lines, ambiguous } = parseContentLines(parseSheetText(SHEET).content);
+  assert.deepEqual(lines, [
+    '1 × Intex air mattress with built-in pump',
+    '1 × Pliers', '1 × Cutter', '1 × Adjustable wrench',
+    '8 × Hex keys (1.5 / 2 mm)',
+    '1 × 8 m high-pressure hose',
+    '2 × Pillow',
+  ]);
+  assert.deepEqual(ambiguous, []);
+  assert.deepEqual(parseIncluded(lines[4]), { name: 'Hex keys (1.5 / 2 mm)', qty: 8 });
+  assert.deepEqual(parseContentLines(['Ratchet Handle, Socket Adapter']).ambiguous, ['Ratchet Handle, Socket Adapter']);
+});
+
+test('sentence case keeps brands, acronyms, models and proper nouns', () => {
+  assert.equal(sentenceCase('Removable Non-Stick Fondue Pot'), 'Removable non-stick fondue pot');
+  assert.equal(sentenceCase('PHILIPS NeoPix 244 Projector'), 'Philips NeoPix 244 projector');
+  assert.equal(sentenceCase('2 Rechargeable 18V Batteries'), '2 rechargeable 18V batteries');
+  assert.equal(sentenceCase('Game Board (map of North America)'), 'Game board (map of North America)');
+  assert.equal(sentenceCase('ISOFIX Guides'), 'ISOFIX guides');
+});
+
+test('categories and bundle sums', () => {
+  assert.deepEqual(mapCategories('HOME / OUTDOOR'), ['home', 'outdoor']);
+  assert.deepEqual(mapCategories('TOOLS'), ['tools']);
+  assert.deepEqual(mapCategories('OTHER'), ['other']);
+  const row = (id: string, cat: string, k: number): ParcRow => ({ id, category: cat, name: id, model: id, tiers: [5, 4, 3, 2, 1].map(t => t * k), depositResident: 70 * k, depositTourist: 100 * k, replacement: 100 * k });
+  const rows = [row('LOC-HOM-003', 'HOME', 1), row('LOC-OUT-001', 'OUTDOOR', 0.5), row('LOC-OUT-002', 'OUTDOOR', 0.25)];
+  const sum = sumRows(rows);
+  assert.deepEqual(sum.tiers, [8.75, 7, 5.25, 3.5, 1.75]);
+  assert.equal(sum.depositTourist, 175);
+  const { data, issues } = buildProduct(parseSheetText(SHEET), rows.map(r => r.id), rows, rows, undefined, [{ name: 'a.png', file: 'a.png', hash: 'h1' }]);
+  assert.equal(data.pricePerDay, 8.75);
+  assert.equal(data.deposit, 175, 'deposit = tourist 100 % column');
+  assert.equal(data.retailPrice, 175);
+  assert.deepEqual(data.categories, ['home', 'outdoor']);
+  assert.deepEqual(data.locIds, ['LOC-HOM-003', 'LOC-OUT-001', 'LOC-OUT-002']);
+  assert.equal(data._stock, 1);
+  assert.ok(issues.some(i => /replacement value 86/.test(i)), 'sheet vs xlsx value checked');
+  assert.ok(issues.some(i => /copy to write/.test(i)));
+  assert.ok(issues.some(i => /1 photo/.test(i)));
+});
+
+test('the hand-written copy exists for every product the folder can import', async () => {
+  const { CATALOGUE_COPY } = await import('../../functions/scripts/catalogueCopy');
+  for (const [key, c] of Object.entries(CATALOGUE_COPY)) {
+    assert.match(key, /^LOC-[A-Z]{3}-\d{3}(\+LOC-[A-Z]{3}-\d{3})*$/, key);
+    assert.equal(key, importKeyOf(key.split('+')), `${key} must be sorted`);
+    assert.ok(c.name && c.shortDesc && c.description && c.goodToKnow.length, key);
+    assert.ok(c.keywords.length <= 20 && c.keywords.every(k => k === k.toLowerCase()), `${key} keywords`);
+    for (const l of c.whatsIncluded ?? []) assert.match(l, /^\d+ × \S/, `${key}: ${l}`);
+  }
+});

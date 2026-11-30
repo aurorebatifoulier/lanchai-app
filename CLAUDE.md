@@ -1725,6 +1725,29 @@ a snapshot indefinitely).
   start with it. Callables are not paused: don't use the app during the reset. Tested on the
   emulators (`functions/test/prelaunchReset.test.ts`). When adding a NEW collection or Storage
   folder, classify it in `prelaunchReset.ts` (else the dry run flags it as unclassified).
+- **Catalogue import (2026-11-30) — built, NOT run.** One-time owner script: logic
+  `functions/scripts/catalogueImport.ts`, renter copy `functions/scripts/catalogueCopy.ts`
+  (name / shortDesc / description / goodToKnow / keywords written by hand per product, keyed
+  by the sorted LOC ids joined with "+"; optional `whatsIncluded` when the sheet can't be
+  split), CLI `functions/scripts/import-catalogue.ts`. Source = the owner's `catalogue/`
+  folder (GITIGNORED — sheets, photos, xlsx, review CSV never committed): "PRODUCT TECHNICAL
+  … _ LOC-…docx" sheets (mammoth; deduplicated by file name — bundle sheets are copied in
+  several folders), "PHOTOS APP" PNGs per LOC folder (deduplicated by SHA-256, plain name
+  before "(1)"…), xlsx `PARC_LOCATION` (exceljs; columns found by header). Imports ONLY
+  sheets with ≥ 1 photo; skipped items listed with their reason. `cd functions && npm run
+  import:catalogue` = dry run + `catalogue/import-review.csv`; `-- --run` = type the
+  project id. Money in USD exactly as the xlsx (to the cent): 5 BtoC tiers, `deposit` =
+  TOURIST 100 % column (residents pay `depositPercentFor` of it in the app —
+  `config/loyalty.depositPercentByType`), `retailPrice` = replacement value; bundles
+  (one sheet, several LOC ids) = ONE product, sums of their items, `locIds` = all ids.
+  `whatsIncluded` = "{qty} × {item}" (the pick-up checklist format). Doc id from the LOC ids
+  (`loc-too-001`, `loc-hom-003-out-001-out-002`) + `locIds` / `importKey`: created as
+  `status: 'draft'` (never published by the script); a re-run updates ONLY the imported
+  fields (never status, stock, counters, access) and re-uploads photos only when their
+  hashes changed (`importPhotoHashes`). Photos: 4:5 centre crop, ≤ 1280 × 1600 JPEG q70 +
+  600 px thumbs (`products/{id}/import-{n}.jpg` / `_thumb.jpg`, token download URLs like
+  the app). Run it AFTER the pre-launch reset. Tests: `tests/unit/catalogueImport.test.ts`,
+  `functions/test/catalogueImport.test.ts` (generated mini catalogue).
 - **Accessibility (2026-11-05).** Every icon-only button has `accessibilityRole="button"` +
   an `accessibilityLabel` ("Back", "Close", "Remove photo", "Clear date", "Previous month",
   dynamic ones like "Save to liked" / "4 stars") and a ≥ 44 pt tap area (size or
