@@ -11,7 +11,7 @@
     "android": "expo start --go --android",
     "ios": "expo start --go --ios",
     "web": "expo start --web",
-    "lint": "expo lint",
+    "lint": "eslint .",
     "test:unit": "node --import tsx --test \"tests/unit/**/*.test.ts\"",
     "test": "npm run test:unit && npm run test:emu",
     "test:rules": "rm -rf tests/.coverage && node --import tsx --test --test-concurrency=1 \"tests/rules/**/*.test.ts\" && tsx tests/rules/coverage.ts",

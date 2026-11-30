@@ -529,7 +529,7 @@ export default function ExchangeRateSection({ onDirtyChange }: { onDirtyChange?:
           <View style={s.thbSection}>
             <Text style={s.sectionLabel}>Rental cap</Text>
             <Text style={s.updatedNote}>
-              A booking line never costs more than this share of the item's replacement value × quantity (before discounts). Applies to new bookings.
+              {"A booking line never costs more than this share of the item's replacement value × quantity (before discounts). Applies to new bookings."}
             </Text>
             <RateEditor
               displayLabel="Max rental"
